@@ -15,6 +15,7 @@ enum class ErrorCode(
     DEVICE_NOT_FOUND(40003, HttpStatus.NOT_FOUND, "Device not found"),
     DEVICE_OFFLINE(40004, HttpStatus.CONFLICT, "Device offline"),
     RATE_LIMITED(40005, HttpStatus.TOO_MANY_REQUESTS, "Rate limited"),
+    DEVICE_IDENTITY_CONFLICT(40006, HttpStatus.CONFLICT, "Device identity conflict"),
     PAIRING_CODE_INVALID(40101, HttpStatus.BAD_REQUEST, "Pairing code invalid"),
     PAIRING_CODE_EXPIRED(40102, HttpStatus.GONE, "Pairing code expired"),
     PAIRING_CODE_USED(40103, HttpStatus.CONFLICT, "Pairing code used"),

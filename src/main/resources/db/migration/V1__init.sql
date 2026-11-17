@@ -27,4 +27,4 @@ CREATE TABLE devices (
     UNIQUE KEY uk_device_token_hash (device_token_hash),
 
     INDEX idx_devices_online (online)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;

@@ -45,6 +45,8 @@ class DeviceControllerTest {
     private lateinit var deviceTokenService: DeviceTokenService
 
     private val authenticatedDeviceId = "dev_00000000000000000000000001"
+    private val oaidFingerprint = "a".repeat(64)
+    private val androidIdFingerprint = "b".repeat(64)
 
     private val deviceResponse = DeviceResponse(
         deviceId = authenticatedDeviceId,
@@ -69,14 +71,27 @@ class DeviceControllerTest {
     fun `register returns success envelope`() {
         `when`(
             deviceService.register(
-                RegisterDeviceRequest(deviceName = "爸爸的手机", platform = "ANDROID", model = "Pixel 8", androidVersion = "16"),
+                RegisterDeviceRequest(
+                    deviceName = "爸爸的手机",
+                    platform = "ANDROID",
+                    model = "Pixel 8",
+                    androidVersion = "16",
+                    oaidFingerprint = oaidFingerprint,
+                    androidIdFingerprint = androidIdFingerprint,
+                    deviceFingerprint = androidIdFingerprint,
+                ),
             ),
         ).thenReturn(RegisterDeviceResponse("dev_01", "raw-token"))
 
         mockMvc.perform(
             post("/api/v1/devices/register")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"deviceName\":\"爸爸的手机\",\"platform\":\"ANDROID\",\"model\":\"Pixel 8\",\"androidVersion\":\"16\"}"),
+                .content(
+                    "{\"deviceName\":\"爸爸的手机\",\"platform\":\"ANDROID\",\"model\":\"Pixel 8\"," +
+                        "\"androidVersion\":\"16\",\"oaidFingerprint\":\"$oaidFingerprint\"," +
+                            "\"androidIdFingerprint\":\"$androidIdFingerprint\"," +
+                            "\"deviceFingerprint\":\"$androidIdFingerprint\"}",
+                ),
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.code").value(0))
@@ -86,11 +101,56 @@ class DeviceControllerTest {
     }
 
     @Test
+    fun `register without any identifier returns 40001`() {
+        `when`(
+            deviceService.register(
+                RegisterDeviceRequest(deviceName = "爸爸的手机", platform = "ANDROID"),
+            ),
+        ).thenThrow(BusinessException(ErrorCode.INVALID_PARAMETER, "at least one device identifier is required"))
+
+        mockMvc.perform(
+            post("/api/v1/devices/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"deviceName\":\"爸爸的手机\",\"platform\":\"ANDROID\"}"),
+        )
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value(40001))
+    }
+
+    @Test
+    fun `register rejects oversized legacy fingerprint with 40001`() {
+        mockMvc.perform(
+            post("/api/v1/devices/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"deviceName\":\"爸爸的手机\",\"platform\":\"ANDROID\"," +
+                        "\"deviceFingerprint\":\"" + "f".repeat(129) + "\"}",
+                ),
+        )
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value(40001))
+    }
+
+    @Test
+    fun `register rejects malformed oaid fingerprint with 40001`() {
+        mockMvc.perform(
+            post("/api/v1/devices/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"deviceName\":\"爸爸的手机\",\"platform\":\"ANDROID\"," +
+                        "\"oaidFingerprint\":\"" + "a".repeat(63) + "\"}",
+                ),
+        )
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value(40001))
+    }
+
+    @Test
     fun `register rejects blank deviceName with 40001`() {
         mockMvc.perform(
             post("/api/v1/devices/register")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"deviceName\":\"  \",\"platform\":\"ANDROID\"}"),
+                .content("{\"deviceName\":\"  \",\"platform\":\"ANDROID\",\"deviceFingerprint\":\"client-fingerprint\"}"),
         )
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value(40001))
@@ -100,16 +160,51 @@ class DeviceControllerTest {
     @Test
     fun `register with unknown platform returns 40001 envelope`() {
         `when`(
-            deviceService.register(RegisterDeviceRequest(deviceName = "手机", platform = "WINDOWS")),
+            deviceService.register(
+                RegisterDeviceRequest(
+                    deviceName = "手机",
+                    platform = "WINDOWS",
+                    oaidFingerprint = oaidFingerprint,
+                ),
+            ),
         ).thenThrow(BusinessException(ErrorCode.INVALID_PARAMETER, "Unknown platform: WINDOWS"))
 
         mockMvc.perform(
             post("/api/v1/devices/register")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"deviceName\":\"手机\",\"platform\":\"WINDOWS\"}"),
+                .content(
+                    "{\"deviceName\":\"手机\",\"platform\":\"WINDOWS\"," +
+                        "\"oaidFingerprint\":\"$oaidFingerprint\"}",
+                ),
         )
             .andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.code").value(40001))
+    }
+
+    @Test
+    fun `register identity conflict returns 40006`() {
+        `when`(
+            deviceService.register(
+                RegisterDeviceRequest(
+                    deviceName = "手机",
+                    platform = "ANDROID",
+                    oaidFingerprint = oaidFingerprint,
+                    androidIdFingerprint = androidIdFingerprint,
+                ),
+            ),
+        ).thenThrow(BusinessException(ErrorCode.DEVICE_IDENTITY_CONFLICT))
+
+        mockMvc.perform(
+            post("/api/v1/devices/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"deviceName\":\"手机\",\"platform\":\"ANDROID\"," +
+                        "\"oaidFingerprint\":\"$oaidFingerprint\"," +
+                        "\"androidIdFingerprint\":\"$androidIdFingerprint\"}",
+                ),
+        )
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value(40006))
     }
 
     @Test

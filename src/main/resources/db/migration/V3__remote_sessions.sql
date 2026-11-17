@@ -1,8 +1,8 @@
 CREATE TABLE remote_sessions (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
-    -- Keep foreign-key columns compatible with devices.id from immutable V1.
-    controller_device_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
-    controlled_device_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
+    -- 外键列与 devices.id 使用相同排序规则，否则 MySQL 报 3780。
+    controller_device_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+    controlled_device_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
     status VARCHAR(32) NOT NULL,
     expires_at DATETIME(6) NOT NULL,
     accepted_at DATETIME(6) NULL,
@@ -19,4 +19,4 @@ CREATE TABLE remote_sessions (
     INDEX idx_remote_sessions_status_connect_expiry (status, connect_expires_at),
     CONSTRAINT fk_remote_sessions_controller FOREIGN KEY (controller_device_id) REFERENCES devices(id) ON DELETE CASCADE,
     CONSTRAINT fk_remote_sessions_controlled FOREIGN KEY (controlled_device_id) REFERENCES devices(id) ON DELETE CASCADE
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;

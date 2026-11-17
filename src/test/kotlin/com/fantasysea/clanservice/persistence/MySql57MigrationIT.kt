@@ -49,15 +49,33 @@ class MySql57MigrationIT {
     @Autowired private lateinit var pairingCodeHasher: PairingCodeHasher
 
     @Test
-    fun `V1 through V3 migrate and Hibernate validates on MySQL 5_7`() {
+    fun `V1 through V5 migrate and Hibernate validates on MySQL 5_7`() {
         val versions = jdbc.queryForList("select version from flyway_schema_history where success = 1 order by installed_rank", String::class.java)
-        assertEquals(listOf("1", "2", "3"), versions)
+        assertEquals(listOf("1", "2", "3", "4", "5"), versions)
 
         val tables = jdbc.queryForList(
             "select table_name from information_schema.tables where table_schema = database()",
             String::class.java,
         ).filterNotNull().map { tableName -> tableName.lowercase() }.toSet()
-        assertTrue(tables.containsAll(setOf("devices", "pairing_codes", "pairing_requests", "device_bindings", "remote_sessions")))
+        assertTrue(
+            tables.containsAll(
+                setOf(
+                    "devices",
+                    "device_identifiers",
+                    "pairing_codes",
+                    "pairing_requests",
+                    "device_bindings",
+                    "remote_sessions",
+                ),
+            ),
+        )
+
+        val oldFingerprintColumns = jdbc.queryForList(
+            "select column_name from information_schema.columns where table_schema = database() " +
+                "and table_name = 'devices' and column_name = 'device_fingerprint_hash'",
+            String::class.java,
+        )
+        assertTrue(oldFingerprintColumns.isEmpty())
 
         val foreignKeyCollations = jdbc.queryForList(
             "select table_name, column_name, collation_name from information_schema.columns " +
@@ -70,9 +88,23 @@ class MySql57MigrationIT {
     }
 
     @Test
+    fun `device identifier hash is unique per type`() {
+        val suffix = System.nanoTime().toString()
+        val identifierHash = "f".repeat(64)
+        insertDevice("dev_ident_a_$suffix", "token-ident-a-$suffix")
+        insertDevice("dev_ident_b_$suffix", "token-ident-b-$suffix")
+        insertIdentifier("dev_ident_a_$suffix", "ANDROID_ID", identifierHash)
+
+        assertThrows(DuplicateKeyException::class.java) {
+            insertIdentifier("dev_ident_b_$suffix", "ANDROID_ID", identifierHash)
+        }
+    }
+
+    @Test
     fun `HMAC uniqueness and device cascades are enforced by MySQL`() {
         insertDevice("dev_it_a", "token-hash-it-a")
         insertDevice("dev_it_b", "token-hash-it-b")
+        insertIdentifier("dev_it_a", "ANDROID_ID", "b".repeat(64))
         val hash = "a".repeat(64)
         jdbc.update(
             "insert into pairing_codes(device_id, code_hash, expires_at, created_at) values (?, ?, current_timestamp(6), current_timestamp(6))",
@@ -100,6 +132,7 @@ class MySql57MigrationIT {
         jdbc.update("delete from devices where id = 'dev_it_a'")
 
         assertEquals(0, jdbc.queryForObject("select count(*) from pairing_codes where device_id = 'dev_it_a'", Int::class.java))
+        assertEquals(0, jdbc.queryForObject("select count(*) from device_identifiers where device_id = 'dev_it_a'", Int::class.java))
         assertEquals(0, jdbc.queryForObject("select count(*) from device_bindings where device_low_id = 'dev_it_a'", Int::class.java))
         assertEquals(0, jdbc.queryForObject("select count(*) from pairing_requests where id = 'pairreq_it'", Int::class.java))
         assertEquals(0, jdbc.queryForObject("select count(*) from remote_sessions where id = 'session_it'", Int::class.java))
@@ -243,6 +276,14 @@ class MySql57MigrationIT {
             "insert into devices(id, device_name, platform, device_token_hash, online, created_at, updated_at) " +
                 "values (?, 'integration phone', 'ANDROID', ?, false, current_timestamp(6), current_timestamp(6))",
             id, tokenHash,
+        )
+    }
+
+    private fun insertIdentifier(deviceId: String, type: String, hash: String) {
+        jdbc.update(
+            "insert into device_identifiers(device_id, identifier_type, identifier_hash, first_seen_at, last_seen_at) " +
+                "values (?, ?, ?, current_timestamp(6), current_timestamp(6))",
+            deviceId, type, hash,
         )
     }
 
