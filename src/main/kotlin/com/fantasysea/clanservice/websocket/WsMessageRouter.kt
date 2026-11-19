@@ -1,5 +1,6 @@
 package com.fantasysea.clanservice.websocket
 
+import com.fantasysea.clanservice.call.service.CallService
 import com.fantasysea.clanservice.common.exception.BusinessException
 import com.fantasysea.clanservice.common.exception.ErrorCode
 import com.fantasysea.clanservice.control.service.ControlService
@@ -21,6 +22,7 @@ class WsMessageRouter(
     private val sessions: SessionService,
     private val signaling: SignalingService,
     private val control: ControlService,
+    private val calls: CallService,
     private val clock: Clock,
 ) {
     private val log = LoggerFactory.getLogger(WsMessageRouter::class.java)
@@ -47,6 +49,12 @@ class WsMessageRouter(
                 "PERMISSION_STATUS" -> control.permissionStatus(deviceId, sid, payload)
                 "CONTROL" -> control.control(deviceId, requireRequestId(requestId), sid, payload)
                 "CONTROL_RESULT" -> control.controlResult(deviceId, requireRequestId(requestId), sid, payload)
+                "CALL_REQUEST" -> calls.request(deviceId, sid, payload)
+                "CALL_ACCEPT" -> calls.accept(deviceId, sid, requireRequestId(requestId), payload)
+                "CALL_REJECT" -> calls.reject(deviceId, sid, requireRequestId(requestId), payload)
+                "CALL_CANCEL" -> calls.cancel(deviceId, sid, requireRequestId(requestId), payload)
+                "CALL_END" -> calls.end(deviceId, sid, requireRequestId(requestId), payload)
+                "CALL_MUTE" -> calls.mute(deviceId, sid, requireRequestId(requestId), payload)
                 else -> Unit
             }
             null
@@ -114,6 +122,12 @@ class WsMessageRouter(
             "PERMISSION_STATUS",
             "CONTROL",
             "CONTROL_RESULT",
+            "CALL_REQUEST",
+            "CALL_ACCEPT",
+            "CALL_REJECT",
+            "CALL_CANCEL",
+            "CALL_END",
+            "CALL_MUTE",
         )
     }
 }

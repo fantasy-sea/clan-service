@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.context.ApplicationEventPublisher
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.mock
@@ -47,6 +48,7 @@ class SessionServiceTest {
             AfterCommitExecutor(),
             mock(DeliveryCompensator::class.java),
             Clock.fixed(NOW, ZoneOffset.UTC),
+            mock(ApplicationEventPublisher::class.java),
         )
     }
 

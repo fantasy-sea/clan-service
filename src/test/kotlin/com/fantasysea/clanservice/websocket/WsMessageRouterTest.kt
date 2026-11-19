@@ -1,6 +1,7 @@
 package com.fantasysea.clanservice.websocket
 
 import com.fantasysea.clanservice.common.exception.BusinessException
+import com.fantasysea.clanservice.call.service.CallService
 import com.fantasysea.clanservice.common.exception.ErrorCode
 import com.fantasysea.clanservice.control.service.ControlService
 import com.fantasysea.clanservice.session.service.SessionService
@@ -23,6 +24,7 @@ class WsMessageRouterTest {
     private lateinit var sessions: SessionService
     private lateinit var signaling: SignalingService
     private lateinit var control: ControlService
+    private lateinit var calls: CallService
     private lateinit var router: WsMessageRouter
     private val mapper = JsonMapper.builder().build()
 
@@ -31,7 +33,8 @@ class WsMessageRouterTest {
         sessions = mock(SessionService::class.java)
         signaling = mock(SignalingService::class.java)
         control = mock(ControlService::class.java)
-        router = WsMessageRouter(sessions, signaling, control, CLOCK)
+        calls = mock(CallService::class.java)
+        router = WsMessageRouter(sessions, signaling, control, calls, CLOCK)
     }
 
     @Test
@@ -53,6 +56,25 @@ class WsMessageRouterTest {
         verify(control).permissionStatus("dev_controlled", "session_1", payload)
         verify(control).control("dev_controller", "ctl-1", "session_1", payload)
         verify(control).controlResult("dev_controlled", "ctl-1", "session_1", payload)
+    }
+
+    @Test
+    fun `call types are dispatched to call service`() {
+        val callPayload = payload("""{"callId":"call_1","muted":true}""")
+
+        assertNull(router.route("dev_controller", "CALL_REQUEST", null, "session_1", callPayload))
+        assertNull(router.route("dev_controlled", "CALL_ACCEPT", "call_1", "session_1", callPayload))
+        assertNull(router.route("dev_controlled", "CALL_REJECT", "call_1", "session_1", callPayload))
+        assertNull(router.route("dev_controller", "CALL_CANCEL", "call_1", "session_1", callPayload))
+        assertNull(router.route("dev_controller", "CALL_END", "call_1", "session_1", callPayload))
+        assertNull(router.route("dev_controller", "CALL_MUTE", "call_1", "session_1", callPayload))
+
+        verify(calls).request("dev_controller", "session_1", callPayload)
+        verify(calls).accept("dev_controlled", "session_1", "call_1", callPayload)
+        verify(calls).reject("dev_controlled", "session_1", "call_1", callPayload)
+        verify(calls).cancel("dev_controller", "session_1", "call_1", callPayload)
+        verify(calls).end("dev_controller", "session_1", "call_1", callPayload)
+        verify(calls).mute("dev_controller", "session_1", "call_1", callPayload)
     }
 
     @Test

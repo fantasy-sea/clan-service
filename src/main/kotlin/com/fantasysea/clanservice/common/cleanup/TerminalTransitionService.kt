@@ -6,12 +6,20 @@ import com.fantasysea.clanservice.pairing.repository.PairingRequestRepository
 import com.fantasysea.clanservice.session.entity.RemoteSessionStatus
 import com.fantasysea.clanservice.session.repository.RemoteSessionRepository
 import java.time.Instant
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 
 data class PairingTransition(val requestId: String, val deviceIds: List<String>)
 data class SessionTransition(val eventType: String, val sessionId: String, val deviceIds: List<String>, val reason: String)
+
+/** 会话进入终态时广播，供通话等会话内临时状态做联动清理。 */
+data class SessionTerminatedEvent(
+    val sessionId: String,
+    val deviceIds: List<String>,
+    val reason: String,
+)
 
 enum class SessionTermination { REQUEST_TIMEOUT, CONNECT_TIMEOUT, DEVICE_OFFLINE, SERVER_RESTART }
 
@@ -20,6 +28,7 @@ class TerminalTransitionService(
     private val pairings: PairingRequestRepository,
     private val sessions: RemoteSessionRepository,
     private val deviceLocks: DeviceLockService,
+    private val publisher: ApplicationEventPublisher,
 ) {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun expirePairing(requestId: String, now: Instant, onlyWhenDue: Boolean): PairingTransition? {
@@ -83,6 +92,8 @@ class TerminalTransitionService(
             }
         }
         session.failureReason = reason
-        return SessionTransition(eventType, session.id, listOf(session.controllerDeviceId, session.controlledDeviceId), reason)
+        val deviceIds = listOf(session.controllerDeviceId, session.controlledDeviceId)
+        publisher.publishEvent(SessionTerminatedEvent(session.id, deviceIds, reason))
+        return SessionTransition(eventType, session.id, deviceIds, reason)
     }
 }

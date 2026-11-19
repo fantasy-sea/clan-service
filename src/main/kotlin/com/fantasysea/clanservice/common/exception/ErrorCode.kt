@@ -35,5 +35,9 @@ enum class ErrorCode(
     SESSION_REQUEST_EXPIRED(40306, HttpStatus.GONE, "Session request expired"),
     CONTROL_NOT_ALLOWED(40307, HttpStatus.FORBIDDEN, "Control not allowed"),
     SESSION_CONNECT_TIMEOUT(40308, HttpStatus.GONE, "Session connection timed out"),
+    CALL_NOT_ALLOWED(40309, HttpStatus.FORBIDDEN, "Call operation not allowed"),
+    CALL_BUSY(40310, HttpStatus.CONFLICT, "A call is already in progress"),
+    CALL_NOT_IN_PROGRESS(40311, HttpStatus.CONFLICT, "No call in progress"),
+    CALL_TIMEOUT(40312, HttpStatus.GONE, "Call request timed out"),
     INTERNAL_ERROR(50001, HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error"),
 }

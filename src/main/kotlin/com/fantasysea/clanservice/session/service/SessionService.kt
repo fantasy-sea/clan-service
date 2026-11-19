@@ -2,6 +2,7 @@ package com.fantasysea.clanservice.session.service
 
 import com.fantasysea.clanservice.binding.dto.DeviceSummary
 import com.fantasysea.clanservice.binding.repository.DeviceBindingRepository
+import com.fantasysea.clanservice.common.cleanup.SessionTerminatedEvent
 import com.fantasysea.clanservice.common.exception.BusinessException
 import com.fantasysea.clanservice.common.exception.ErrorCode
 import com.fantasysea.clanservice.common.persistence.DeviceLockService
@@ -17,6 +18,7 @@ import com.fantasysea.clanservice.websocket.WsEventGateway
 import com.fantasysea.clanservice.websocket.WsOutboundMessage
 import java.time.Clock
 import java.time.Duration
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -30,6 +32,7 @@ class SessionService(
     private val afterCommit: AfterCommitExecutor,
     private val deliveryCompensator: DeliveryCompensator,
     private val clock: Clock,
+    private val publisher: ApplicationEventPublisher,
 ) {
     @Transactional(noRollbackFor = [BusinessException::class])
     fun create(controllerId: String, controlledId: String): SessionResponse {
@@ -179,6 +182,11 @@ class SessionService(
         if (!session.isActive()) throw BusinessException(ErrorCode.SESSION_INVALID_STATE)
         session.status = RemoteSessionStatus.ENDED
         session.endedAt = clock.instant()
+        publisher.publishEvent(SessionTerminatedEvent(
+            session.id,
+            listOf(session.controllerDeviceId, session.controlledDeviceId),
+            "ENDED_BY_DEVICE",
+        ))
         afterCommit.execute { sendBoth(session, event("SESSION_ENDED", session, mapOf("reason" to "ENDED_BY_DEVICE"))) }
         return SessionResponse.from(session)
     }
@@ -197,6 +205,11 @@ class SessionService(
         session.status = RemoteSessionStatus.FAILED
         session.failedAt = now
         session.failureReason = reason
+        publisher.publishEvent(SessionTerminatedEvent(
+            session.id,
+            listOf(session.controllerDeviceId, session.controlledDeviceId),
+            reason,
+        ))
     }
 
     private fun expireIfDue(session: RemoteSession, now: java.time.Instant) {
