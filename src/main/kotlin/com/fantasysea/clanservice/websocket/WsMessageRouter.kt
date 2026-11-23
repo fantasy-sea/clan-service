@@ -35,27 +35,26 @@ class WsMessageRouter(
         payload: JsonNode,
     ): WsOutboundMessage? {
         // 未知 type 是传输层错误，不要求 sessionId；保持既有 UNSUPPORTED_MESSAGE 语义。
-        if (type !in SUPPORTED_TYPES) {
-            return errorMessage("UNSUPPORTED_MESSAGE", "Unsupported message type", requestId, sessionId)
-        }
+        // 白名单与 when 分发同源于 ClientMessageType，杜绝两处清单漂移（新增类型只改一处）。
+        val inbound = ClientMessageType.from(type)
+            ?: return errorMessage("UNSUPPORTED_MESSAGE", "Unsupported message type", requestId, sessionId)
         return try {
             val sid = requireSessionId(sessionId)
             requireValidRequestId(requestId)
-            when (type) {
-                "SESSION_CONNECTED" -> sessions.connect(deviceId, sid)
-                "WEBRTC_OFFER" -> signaling.offer(deviceId, requestId, sid, payload)
-                "WEBRTC_ANSWER" -> signaling.answer(deviceId, requestId, sid, payload)
-                "ICE_CANDIDATE" -> signaling.iceCandidate(deviceId, requestId, sid, payload)
-                "PERMISSION_STATUS" -> control.permissionStatus(deviceId, sid, payload)
-                "CONTROL" -> control.control(deviceId, requireRequestId(requestId), sid, payload)
-                "CONTROL_RESULT" -> control.controlResult(deviceId, requireRequestId(requestId), sid, payload)
-                "CALL_REQUEST" -> calls.request(deviceId, sid, payload)
-                "CALL_ACCEPT" -> calls.accept(deviceId, sid, requireRequestId(requestId), payload)
-                "CALL_REJECT" -> calls.reject(deviceId, sid, requireRequestId(requestId), payload)
-                "CALL_CANCEL" -> calls.cancel(deviceId, sid, requireRequestId(requestId), payload)
-                "CALL_END" -> calls.end(deviceId, sid, requireRequestId(requestId), payload)
-                "CALL_MUTE" -> calls.mute(deviceId, sid, requireRequestId(requestId), payload)
-                else -> Unit
+            when (inbound) {
+                ClientMessageType.SESSION_CONNECTED -> sessions.connect(deviceId, sid)
+                ClientMessageType.WEBRTC_OFFER -> signaling.offer(deviceId, requestId, sid, payload)
+                ClientMessageType.WEBRTC_ANSWER -> signaling.answer(deviceId, requestId, sid, payload)
+                ClientMessageType.ICE_CANDIDATE -> signaling.iceCandidate(deviceId, requestId, sid, payload)
+                ClientMessageType.PERMISSION_STATUS -> control.permissionStatus(deviceId, sid, payload)
+                ClientMessageType.CONTROL -> control.control(deviceId, requireRequestId(requestId), sid, payload)
+                ClientMessageType.CONTROL_RESULT -> control.controlResult(deviceId, requireRequestId(requestId), sid, payload)
+                ClientMessageType.CALL_REQUEST -> calls.request(deviceId, sid, payload)
+                ClientMessageType.CALL_ACCEPT -> calls.accept(deviceId, sid, requireRequestId(requestId), payload)
+                ClientMessageType.CALL_REJECT -> calls.reject(deviceId, sid, requireRequestId(requestId), payload)
+                ClientMessageType.CALL_CANCEL -> calls.cancel(deviceId, sid, requireRequestId(requestId), payload)
+                ClientMessageType.CALL_END -> calls.end(deviceId, sid, requireRequestId(requestId), payload)
+                ClientMessageType.CALL_MUTE -> calls.mute(deviceId, sid, requireRequestId(requestId), payload)
             }
             null
         } catch (ex: BusinessException) {
@@ -114,20 +113,40 @@ class WsMessageRouter(
     companion object {
         const val MAX_SESSION_ID_LENGTH = 64
         const val MAX_REQUEST_ID_LENGTH = 128
-        private val SUPPORTED_TYPES = setOf(
-            "SESSION_CONNECTED",
-            "WEBRTC_OFFER",
-            "WEBRTC_ANSWER",
-            "ICE_CANDIDATE",
-            "PERMISSION_STATUS",
-            "CONTROL",
-            "CONTROL_RESULT",
-            "CALL_REQUEST",
-            "CALL_ACCEPT",
-            "CALL_REJECT",
-            "CALL_CANCEL",
-            "CALL_END",
-            "CALL_MUTE",
-        )
+    }
+}
+
+/**
+ * 客户端入站消息类型的单一数据源。
+ *
+ * 白名单校验与 when 分发都基于本枚举：新增类型只需在此加一个条目，
+ * Kotlin 的 when 穷尽性检查会在编译期强制补齐分发分支，从根源上避免
+ * 「白名单有但分发缺失」或「分发有但白名单缺失」的协议漂移。
+ *
+ * 出站专用类型（CALL_RINGING / CALL_TIMEOUT / AUTH / PING 等）不属于客户端入站，
+ * 故意不在此列。
+ */
+enum class ClientMessageType(val wire: String) {
+    SESSION_CONNECTED("SESSION_CONNECTED"),
+    WEBRTC_OFFER("WEBRTC_OFFER"),
+    WEBRTC_ANSWER("WEBRTC_ANSWER"),
+    ICE_CANDIDATE("ICE_CANDIDATE"),
+    PERMISSION_STATUS("PERMISSION_STATUS"),
+    CONTROL("CONTROL"),
+    CONTROL_RESULT("CONTROL_RESULT"),
+    CALL_REQUEST("CALL_REQUEST"),
+    CALL_ACCEPT("CALL_ACCEPT"),
+    CALL_REJECT("CALL_REJECT"),
+    CALL_CANCEL("CALL_CANCEL"),
+    CALL_END("CALL_END"),
+    CALL_MUTE("CALL_MUTE");
+
+    companion object {
+        private val byWire = entries.associateBy { it.wire }
+
+        fun from(wire: String): ClientMessageType? = byWire[wire]
+
+        /** 供协议一致性测试断言使用。 */
+        val supportedWireTypes: Set<String> = byWire.keys
     }
 }

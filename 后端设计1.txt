@@ -1154,6 +1154,41 @@ CONTROL_RESULT
 PERMISSION_STATUS
 ```
 
+## Voice Call（语音通话）
+
+> 权威实时协议以 `docs/websocket.md` 为准；此处为设计总览。
+> 语音通话必须在 Session 状态为 CONNECTED 时发起；媒体（音频）走 WebRTC PeerConnection 直连，
+> 仅 Call_* 信令经 WebSocket 转发，音频流不经过服务端。
+
+```text
+# 客户端 → 服务端（入站，均需 sessionId）
+CALL_REQUEST      发起呼叫，payload 可为空对象 {}
+CALL_ACCEPT       接听，requestId = callId
+CALL_REJECT       拒绝，requestId = callId，payload 可带 reason
+CALL_CANCEL       取消（尚未接通），requestId = callId
+CALL_END          挂断（通话中），requestId = callId
+CALL_MUTE         静音切换，payload = {callId, muted}
+
+# 服务端 → 客户端（出站）
+CALL_RINGING      通知主叫已振铃并下发 callId/expiresAt
+CALL_REQUEST      向被叫转进来电，payload 带 caller 摘要/expiresAt
+CALL_ACCEPT       通知主叫对方已接听
+CALL_REJECT       通知主叫对方拒绝
+CALL_CANCEL       通知对端对方取消
+CALL_END          通知对端通话结束（含 reason）
+CALL_TIMEOUT      振铃超时（60 秒）通知双方
+CALL_MUTE         通知对端静音状态变化
+```
+
+### 语音通话协议要点
+
+1. **callId 生成**：由服务端在 CALL_REQUEST 受理时生成（`call_<ULID>`），作为该通话所有后续 CALL_* 帧的 `requestId`。主叫发起时先用本地临时 requestId，收到 CALL_RINGING 后用服务端下发的 callId 替换。
+2. **状态机**：服务端 CallService 维护 `RINGING → ACTIVE`；同一 session 同时只允许一路通话，重复发起返回 CALL_BUSY；会话必须处于 CONNECTED（CONNECTED_ONLY）。
+3. **超时**：振铃 60 秒无人接听 → 服务端发 CALL_TIMEOUT 并清理通话；客户端另有 60 秒本地兜底超时。音频协商超时 20 秒。
+4. **错误码**（服务端 ERROR 帧 payload.code）：`CALL_BUSY`、`CALL_NOT_ALLOWED`、`CALL_NOT_IN_PROGRESS`、`CALL_TIMEOUT`、`DEVICE_OFFLINE`、`RATE_LIMITED`，以及传输层的 `UNSUPPORTED_MESSAGE`（后端版本不支持 CALL_* 时）。
+5. **音频链路**：接听后由主叫创建 WebRTC audio offer，经 WEBRTC_OFFER / WEBRTC_ANSWER / ICE_CANDIDATE 在既有 SDP 上重协商音频 m-line；媒体直连（必要时经 coturn TURN 中继），不经过应用服务端。
+6. **白名单**：服务端 `WsMessageRouter` 的入站白名单与 when 分发同源于 `ClientMessageType` 枚举；新增 CALL_* 类型只需改枚举一处，编译期穷尽检查强制补齐分发。CALL_RINGING / CALL_TIMEOUT 为服务端出站专用，不在入站白名单。
+
 ---
 
 # 29. REMOTE_REQUEST

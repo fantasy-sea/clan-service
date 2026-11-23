@@ -32,9 +32,12 @@ class DeviceBinding(
         }
     }
 
+    /**
+     * 在设备绑定关系信息中，获取到另一个与之建立了绑定关系的设备ID
+     */
     fun peerOf(deviceId: String): String = when (deviceId) {
         deviceLowId -> deviceHighId
         deviceHighId -> deviceLowId
-        else -> throw IllegalArgumentException("Device is not part of binding")
+        else -> throw IllegalArgumentException("传入的设备不属于该绑定信息范围")
     }
 }

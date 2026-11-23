@@ -29,14 +29,23 @@ class PairingController(private val pairingService: PairingService) {
     ): ApiResponse<PairingVerifyResponse> = ApiResponse.success(pairingService.verify(deviceId, request.pairingCode))
 
     @PostMapping("/requests/{requestId}/accept")
-    fun accept(@RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String, @PathVariable requestId: String): ApiResponse<PairingRequestResponse> =
+    fun accept(
+        @RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String,
+        @PathVariable requestId: String
+    ): ApiResponse<PairingRequestResponse> =
         ApiResponse.success(pairingService.accept(deviceId, requestId))
 
     @PostMapping("/requests/{requestId}/reject")
-    fun reject(@RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String, @PathVariable requestId: String): ApiResponse<PairingRequestResponse> =
+    fun reject(
+        @RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String,
+        @PathVariable requestId: String
+    ): ApiResponse<PairingRequestResponse> =
         ApiResponse.success(pairingService.reject(deviceId, requestId))
 
     @PostMapping("/requests/{requestId}/cancel")
-    fun cancel(@RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String, @PathVariable requestId: String): ApiResponse<PairingRequestResponse> =
+    fun cancel(
+        @RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String,
+        @PathVariable requestId: String
+    ): ApiResponse<PairingRequestResponse> =
         ApiResponse.success(pairingService.cancel(deviceId, requestId))
 }

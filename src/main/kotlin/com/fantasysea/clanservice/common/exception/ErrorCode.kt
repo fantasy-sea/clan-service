@@ -26,6 +26,7 @@ enum class ErrorCode(
     PAIRING_REQUEST_NOT_ALLOWED(40108, HttpStatus.FORBIDDEN, "Pairing request not allowed"),
     PAIRING_REQUEST_ALREADY_EXISTS(40109, HttpStatus.CONFLICT, "Pairing request already exists"),
     BINDING_NOT_FOUND(40201, HttpStatus.NOT_FOUND, "Binding not found"),
+    BINDING_NOT_SELF(40201, HttpStatus.NOT_FOUND, "不能够自己操作自己的设备"),
     BINDING_ALREADY_EXISTS(40202, HttpStatus.CONFLICT, "Binding already exists"),
     SESSION_NOT_FOUND(40301, HttpStatus.NOT_FOUND, "Session not found"),
     SESSION_INVALID_STATE(40302, HttpStatus.CONFLICT, "Session is in an invalid state"),

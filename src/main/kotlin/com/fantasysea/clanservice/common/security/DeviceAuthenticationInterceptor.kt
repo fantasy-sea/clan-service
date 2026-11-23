@@ -9,7 +9,7 @@ import org.springframework.http.HttpHeaders
 import org.springframework.stereotype.Component
 import org.springframework.web.servlet.HandlerInterceptor
 
-/** 认证成功后写入 request attribute 的 deviceId 键名。 */
+/** 认证成功后 调用方的 deviceId 。 */
 const val AUTHENTICATED_DEVICE_ID_ATTRIBUTE = "deviceId"
 
 /**

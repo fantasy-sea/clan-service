@@ -42,6 +42,7 @@ class ClanWebSocketHandler(
         var lastActivityMillis: Long,
         var authTimeout: ScheduledFuture<*>? = null,
     )
+
     private val states = ConcurrentHashMap<String, State>()
 
     override fun afterConnectionEstablished(session: WebSocketSession) {
@@ -82,8 +83,17 @@ class ClanWebSocketHandler(
             "PING" -> {
                 val deviceId = registry.deviceId(session) ?: return
                 presenceService.ping(deviceId)
-                registry.send(deviceId, WsOutboundMessage("PONG", requestId = requestId, timestamp = clock.millis(), payload = emptyMap<String, Any>()))
+                registry.send(
+                    deviceId,
+                    WsOutboundMessage(
+                        "PONG",
+                        requestId = requestId,
+                        timestamp = clock.millis(),
+                        payload = emptyMap<String, Any>()
+                    )
+                )
             }
+
             "AUTH" -> sendError(session, requestId, "ALREADY_AUTHENTICATED", "Connection is already authenticated")
             else -> {
                 val deviceId = registry.deviceId(session) ?: return
@@ -107,10 +117,14 @@ class ClanWebSocketHandler(
             // 这条连接会以「已认证」留在内存里，后续 AUTH 只会得到 ALREADY_AUTHENTICATED。
             state.authenticated = true
             state.authTimeout?.cancel(false)
-            registry.send(device.id, WsOutboundMessage("AUTH_SUCCESS", requestId = requestId, timestamp = clock.millis(), payload = mapOf(
-                "deviceId" to device.id, "heartbeatIntervalSeconds" to 20, "idleTimeoutSeconds" to 60,
-                "reconnectGraceSeconds" to 30,
-            )))
+            registry.send(
+                device.id, WsOutboundMessage(
+                    "AUTH_SUCCESS", requestId = requestId, timestamp = clock.millis(), payload = mapOf(
+                        "deviceId" to device.id, "heartbeatIntervalSeconds" to 20, "idleTimeoutSeconds" to 60,
+                        "reconnectGraceSeconds" to 30,
+                    )
+                )
+            )
         } catch (ex: BusinessException) {
             failAuthentication(session, requestId, ex.errorCode, ex.retryAfterSeconds)
         } catch (ex: Exception) {
@@ -129,7 +143,10 @@ class ClanWebSocketHandler(
     ) {
         val payload = mutableMapOf<String, Any>("code" to errorCode.code, "message" to errorCode.defaultMessage)
         retryAfterSeconds?.let { payload["retryAfter"] = it }
-        sendDirect(session, WsOutboundMessage("AUTH_FAILED", requestId = requestId, timestamp = clock.millis(), payload = payload))
+        sendDirect(
+            session,
+            WsOutboundMessage("AUTH_FAILED", requestId = requestId, timestamp = clock.millis(), payload = payload)
+        )
         closePolicy(session, "Authentication failed")
     }
 
@@ -156,15 +173,27 @@ class ClanWebSocketHandler(
     }
 
     private fun authFailed(session: WebSocketSession, requestId: String?) {
-        sendDirect(session, WsOutboundMessage("AUTH_FAILED", requestId = requestId, timestamp = clock.millis(), payload = mapOf(
-            "code" to ErrorCode.INVALID_DEVICE_TOKEN.code,
-            "message" to ErrorCode.INVALID_DEVICE_TOKEN.defaultMessage,
-        )))
+        sendDirect(
+            session, WsOutboundMessage(
+                "AUTH_FAILED", requestId = requestId, timestamp = clock.millis(), payload = mapOf(
+                    "code" to ErrorCode.INVALID_DEVICE_TOKEN.code,
+                    "message" to ErrorCode.INVALID_DEVICE_TOKEN.defaultMessage,
+                )
+            )
+        )
         closePolicy(session, "Authentication required")
     }
 
     private fun sendError(session: WebSocketSession, requestId: String?, code: String, message: String) =
-        sendDirect(session, WsOutboundMessage("ERROR", requestId = requestId, timestamp = clock.millis(), payload = mapOf("code" to code, "message" to message)))
+        sendDirect(
+            session,
+            WsOutboundMessage(
+                "ERROR",
+                requestId = requestId,
+                timestamp = clock.millis(),
+                payload = mapOf("code" to code, "message" to message)
+            )
+        )
 
     private fun sendDirect(session: WebSocketSession, message: WsOutboundMessage) {
         registry.send(session, message)

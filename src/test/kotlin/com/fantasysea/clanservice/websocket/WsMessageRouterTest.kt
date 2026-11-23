@@ -12,6 +12,7 @@ import java.time.ZoneOffset
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
@@ -144,6 +145,30 @@ class WsMessageRouterTest {
         assertEquals("ERROR", error.type)
         assertEquals("UNSUPPORTED_MESSAGE", error.payloadValue()["code"])
         verifyNoInteractions(sessions, signaling, control)
+    }
+
+    @Test
+    fun `every supported wire type is dispatched without unsupported error`() {
+        // 完整性护栏：白名单里任何一个 type 都必须被 when 分发，
+        // 否则会返回 UNSUPPORTED_MESSAGE（本次事故的根因模式）。
+        val payload = payload("{}")
+        ClientMessageType.supportedWireTypes.forEach { wire ->
+            val result = router.route("dev_controller", wire, "req-1", "session_1", payload)
+            assertNull(result, "type=$wire 在白名单中却未被分发")
+        }
+    }
+
+    @Test
+    fun `voice call types are in the supported wire whitelist`() {
+        // 显式断言 CALL_* 全在白名单，防止回退到不支持通话的旧协议集。
+        val expected = setOf(
+            "CALL_REQUEST", "CALL_ACCEPT", "CALL_REJECT",
+            "CALL_CANCEL", "CALL_END", "CALL_MUTE",
+        )
+        assertTrue(
+            expected.all { it in ClientMessageType.supportedWireTypes },
+            "CALL_* 未全部纳入白名单：${expected - ClientMessageType.supportedWireTypes}",
+        )
     }
 
     private fun payload(json: String) = mapper.readTree(json)

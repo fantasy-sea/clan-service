@@ -78,7 +78,7 @@ class Device(
     override fun hashCode(): Int = id.hashCode()
 
     override fun toString(): String =
-        "Device(id=" + id + ", deviceName=" + deviceName + ", platform=" + platform + ", online=" + online + ")"
+        "Device(id=$id, deviceName=$deviceName, platform=$platform, online=$online)"
 
     @PrePersist
     fun onCreate() {

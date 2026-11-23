@@ -11,12 +11,21 @@ import org.springframework.data.repository.query.Param
 
 interface DeviceRepository : JpaRepository<Device, String> {
 
+    /**
+     * 查询指定deviceTokenHash 的设备
+     */
     fun findByDeviceTokenHash(deviceTokenHash: String): Device?
 
+    /**
+     * 给指定设备加锁
+     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select d from Device d where d.id = :id")
     fun findByIdForUpdate(@Param("id") id: String): Device?
 
+    /**
+     * 全部设备下线
+     */
     @Modifying(clearAutomatically = true)
     @Query("update Device d set d.online = false, d.lastSeenAt = :now where d.online = true")
     fun clearOnlineState(@Param("now") now: Instant): Int

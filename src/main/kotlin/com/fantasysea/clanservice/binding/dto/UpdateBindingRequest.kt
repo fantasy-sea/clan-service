@@ -4,7 +4,7 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 
 /**
- * PATCH /api/v1/bindings/{deviceId} 请求：修改已绑定设备展示的设备名称。
+ * PATCH /api/v1/bindings/{deviceId} 请求：修改已绑定设备展示的设备名称。的请求参数
  */
 data class UpdateBindingRequest(
     @field:NotBlank(message = "deviceName must not be blank")

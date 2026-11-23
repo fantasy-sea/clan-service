@@ -18,10 +18,16 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping("/api/v1/bindings")
 class BindingController(private val bindingService: BindingService) {
+    /**
+     * 返回当前设备的匹配过的设备列表
+     */
     @GetMapping
     fun list(@RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String): ApiResponse<List<BindingResponse>> =
         ApiResponse.success(bindingService.list(deviceId))
 
+    /**
+     * 查询与指定设备的绑定关系
+     */
     @GetMapping("/{deviceId}")
     fun get(
         @RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) authenticatedDeviceId: String,
@@ -29,6 +35,9 @@ class BindingController(private val bindingService: BindingService) {
     ): ApiResponse<BindingResponse> =
         ApiResponse.success(bindingService.get(authenticatedDeviceId, deviceId))
 
+    /**
+     * 设备重命名
+     */
     @PatchMapping("/{deviceId}")
     fun rename(
         @RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) authenticatedDeviceId: String,
@@ -37,6 +46,9 @@ class BindingController(private val bindingService: BindingService) {
     ): ApiResponse<BindingResponse> =
         ApiResponse.success(bindingService.rename(authenticatedDeviceId, deviceId, request))
 
+    /**
+     * 删除指定设备
+     */
     @DeleteMapping("/{deviceId}")
     fun delete(
         @RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) authenticatedDeviceId: String,
