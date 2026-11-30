@@ -3,6 +3,7 @@ package com.fantasysea.clanservice.binding.service
 import com.fantasysea.clanservice.binding.dto.BindingResponse
 import com.fantasysea.clanservice.binding.dto.UpdateBindingRequest
 import com.fantasysea.clanservice.binding.repository.DeviceBindingRepository
+import com.fantasysea.clanservice.common.cleanup.SessionTerminatedEvent
 import com.fantasysea.clanservice.common.exception.BusinessException
 import com.fantasysea.clanservice.common.exception.ErrorCode
 import com.fantasysea.clanservice.common.persistence.DeviceLockService
@@ -16,6 +17,7 @@ import com.fantasysea.clanservice.websocket.WsEventGateway
 import com.fantasysea.clanservice.websocket.WsOutboundMessage
 import java.time.Clock
 import java.time.Instant
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -28,6 +30,7 @@ class BindingService(
     private val gateway: WsEventGateway,
     private val afterCommit: AfterCommitExecutor,
     private val clock: Clock,
+    private val publisher: ApplicationEventPublisher,
 ) {
     /**
      * 查询所有匹配过的设备列表
@@ -101,6 +104,12 @@ class BindingService(
         bindingRepository.delete(binding)
         afterCommit.execute {
             sessions.forEach { session ->
+                // 先清该会话的信令/通话缓存，再投递终态帧，与 SessionService 的终结顺序一致。
+                publisher.publishEvent(SessionTerminatedEvent(
+                    session.id,
+                    listOf(session.controllerDeviceId, session.controlledDeviceId),
+                    "UNBOUND",
+                ))
                 val event = WsOutboundMessage(
                     "SESSION_ENDED",
                     sessionId = session.id,

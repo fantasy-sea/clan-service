@@ -54,7 +54,6 @@ class DeviceServiceImpl(
             repeat(REGISTRATION_ATTEMPTS) {
                 try {
                     return transactions.execute { doRegister(command) }
-                        ?: throw IllegalStateException("registration transaction returned no result")
                 } catch (_: RegistrationRetryException) {
                     // 匹配到的档案在加锁前被并发删除/合并：重新解析一次。
                 } catch (_: DataIntegrityViolationException) {
@@ -73,7 +72,7 @@ class DeviceServiceImpl(
     @Transactional
     override fun updateDevice(deviceId: String, request: UpdateDeviceRequest): DeviceResponse {
         val hasChange = request.deviceName != null || request.platform != null ||
-            request.model != null || request.androidVersion != null
+                request.model != null || request.androidVersion != null
         if (!hasChange) {
             throw BusinessException(ErrorCode.INVALID_PARAMETER, "At least one field must be provided")
         }
@@ -125,6 +124,7 @@ class DeviceServiceImpl(
                 profileMerger.merge(match.target, match.source, now)
                 reuse(match.target, command, now)
             }
+
             Match.Create -> create(command, now)
             Match.Retry -> throw RegistrationRetryException()
         }
@@ -164,12 +164,14 @@ class DeviceServiceImpl(
         return when {
             oaidDevice != null && androidIdDevice != null && oaidDevice.id == androidIdDevice.id ->
                 Match.Reuse(oaidDevice)
+
             oaidDevice != null && androidIdDevice != null -> {
                 val sourceHasOaid = deviceIdentifierRepository.findAllByDeviceId(androidIdDevice.id)
                     .any { it.type == DeviceIdentifierType.OAID }
                 if (sourceHasOaid) throw BusinessException(ErrorCode.DEVICE_IDENTITY_CONFLICT)
                 Match.Merge(target = oaidDevice, source = androidIdDevice)
             }
+
             oaidDevice != null -> Match.Reuse(oaidDevice)
             androidIdDevice != null -> Match.Reuse(androidIdDevice)
             else -> Match.Create
@@ -248,6 +250,7 @@ class DeviceServiceImpl(
                         lastSeenAt = now,
                     ),
                 )
+
                 existing.deviceId == device.id -> existing.lastSeenAt = now
                 else -> throw RegistrationRetryException()
             }

@@ -9,12 +9,14 @@ import com.fantasysea.clanservice.device.repository.DeviceRepository
 import com.fantasysea.clanservice.session.entity.RemoteSessionStatus
 import com.fantasysea.clanservice.session.service.SessionService
 import com.fantasysea.clanservice.signaling.dto.CallPayloads
+import com.fantasysea.clanservice.signaling.service.SignalCache
 import com.fantasysea.clanservice.websocket.WsEventGateway
 import com.fantasysea.clanservice.websocket.WsOutboundMessage
 import java.time.Clock
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledFuture
+import org.slf4j.LoggerFactory
 import org.springframework.context.event.EventListener
 import org.springframework.scheduling.TaskScheduler
 import org.springframework.stereotype.Service
@@ -37,6 +39,8 @@ class CallService(
     private val scheduler: TaskScheduler,
     private val ulidGenerator: UlidGenerator,
     private val clock: Clock,
+    // 同一 Spring bean；构造函数默认值仅为直接单测构造时提供，运行时由容器注入。
+    private val signalCache: SignalCache = SignalCache(clock),
 ) {
     private enum class Phase { RINGING, ACTIVE }
 
@@ -48,6 +52,8 @@ class CallService(
         var phase: Phase,
         var timeout: ScheduledFuture<*>?,
     )
+
+    private val log = LoggerFactory.getLogger(CallService::class.java)
 
     private val lock = Any()
     private val bySession = ConcurrentHashMap<String, CallState>()
@@ -83,8 +89,13 @@ class CallService(
         caller?.model?.let { summary["model"] = it }
         caller?.androidVersion?.let { summary["androidVersion"] = it }
         // 主叫方也需要拿到服务端分配的 callId，才能取消/静音/关联超时事件。
-        send(deviceId, "CALL_RINGING", state, mapOf("expiresAt" to expiresAt))
-        send(peerId, "CALL_REQUEST", state, mapOf("caller" to summary, "expiresAt" to expiresAt))
+        try {
+            send(deviceId, "CALL_RINGING", state, mapOf("expiresAt" to expiresAt))
+            send(peerId, "CALL_REQUEST", state, mapOf("caller" to summary, "expiresAt" to expiresAt))
+        } catch (ex: Throwable) {
+            finish(state)
+            throw ex
+        }
     }
 
     fun accept(deviceId: String, sessionId: String, callId: String, payload: JsonNode) {
@@ -104,21 +115,31 @@ class CallService(
         val state = requireCall(callId, sessionId, deviceId, expectCaller = false)
         val reason = payload.path("reason").asText(null)?.takeIf { it.isNotBlank() }?.take(64)
         finish(state)
-        send(state.callerId, "CALL_REJECT", state, mapOf("reason" to reason))
+        // 通知对端是 best-effort：主叫此时可能已离线，不应把 DEVICE_OFFLINE 返给拒绝方。
+        sendQuietly(state.callerId, "CALL_REJECT", state, mapOf("reason" to reason))
     }
 
     fun cancel(deviceId: String, sessionId: String, callId: String, payload: JsonNode) {
-        checkCallId(payload, callId)
-        val state = requireCall(callId, sessionId, deviceId, expectCaller = true)
+        // callId 可能是客户端临时 ID（服务端未注册）；尝试按 sessionId 找正在振铃的通话。
+        val state = byCallId[callId]
+            ?: bySession[sessionId]?.takeIf {
+                it.callerId == deviceId && it.phase == Phase.RINGING
+            }
+            ?: throw BusinessException(ErrorCode.CALL_NOT_IN_PROGRESS)
+        if (state.sessionId != sessionId) throw BusinessException(ErrorCode.CALL_NOT_IN_PROGRESS)
+        if (state.callerId != deviceId) throw BusinessException(ErrorCode.CALL_NOT_ALLOWED)
+        sessions.requireRelay(deviceId, sessionId, CONNECTED_ONLY)
         finish(state)
-        send(state.calleeId, "CALL_CANCEL", state, mapOf("reason" to "CANCELLED"))
+        // 通知被叫是 best-effort：被叫离线或临时断线时不应报错给取消方。
+        sendQuietly(state.calleeId, "CALL_CANCEL", state, mapOf("reason" to "CANCELLED"))
     }
 
     fun end(deviceId: String, sessionId: String, callId: String, payload: JsonNode) {
         checkCallId(payload, callId)
         val state = requireCall(callId, sessionId, deviceId, expectCaller = null)
         finish(state)
-        send(peerOf(state, deviceId), "CALL_END", state, mapOf("reason" to "ENDED"))
+        // 挂断也是终态：对端瞬时离线时不向挂断方抛 DEVICE_OFFLINE，改为缓存待重连重放。
+        sendQuietly(peerOf(state, deviceId), "CALL_END", state, mapOf("reason" to "ENDED"))
     }
 
     fun mute(deviceId: String, sessionId: String, callId: String, payload: JsonNode) {
@@ -128,6 +149,10 @@ class CallService(
         val muted = CallPayloads.muted(payload)
         send(peerOf(state, deviceId), "CALL_MUTE", state, mapOf("muted" to muted))
     }
+
+    /** 当前会话是否有处于呼叫等待（RINGING）状态的通话。 */
+    fun isCallRinging(sessionId: String): Boolean =
+        bySession[sessionId]?.phase == Phase.RINGING
 
     /** 会话结束/失败时清理通话，并通知对端，避免残留 RINGING/ACTIVE 状态。 */
     @EventListener
@@ -210,19 +235,32 @@ class CallService(
         if (!delivered) throw BusinessException(ErrorCode.DEVICE_OFFLINE)
     }
 
+    /**
+     * 终态 CALL_* 必须先入重放缓存再投递。
+     *
+     * 拒绝/取消/超时/挂断时的"对端离线"不应让用户看到误导电离线弹窗：本端状态已收敛，
+     * 对端重连认证后由 [SignalCache] 补发这帧；客户端 ACK 后会从缓存移除。
+     */
     private fun sendQuietly(target: String, type: String, state: CallState, extra: Map<String, Any?>) {
-        try {
-            send(target, type, state, extra)
-        } catch (_: BusinessException) {
-            // 对端已离线时 CALL_* 只是通知，状态已由本端清理。
-        }
+        val payload = extra.toMutableMap().apply { put("callId", state.callId) }
+        val message = WsOutboundMessage(
+            type = type,
+            requestId = state.callId,
+            sessionId = state.sessionId,
+            timestamp = clock.millis(),
+            payload = payload,
+        )
+        signalCache.put(target, message)
+        runCatching { gateway.send(target, message) }
+            .onFailure { log.warn("Reliable call event delivery failed type={} target={}", type, target, it) }
     }
 
     companion object {
         private const val NAMESPACE = "ws-call"
         private const val LIMIT = 30
         private val WINDOW: Duration = Duration.ofMinutes(1)
-        private val RING_TTL: Duration = Duration.ofSeconds(60)
+        /** 振铃等待上限；客户端本地兜底为 45 秒，正常由本端先发 CALL_TIMEOUT。 */
+        private val RING_TTL: Duration = Duration.ofSeconds(30)
         private val CONNECTED_ONLY = setOf(RemoteSessionStatus.CONNECTED)
     }
 }

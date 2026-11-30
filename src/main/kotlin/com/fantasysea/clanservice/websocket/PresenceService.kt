@@ -31,10 +31,12 @@ class PresenceService(
     private data class OfflineTask(val marker: Any, val future: ScheduledFuture<*>)
     private val pendingOffline = ConcurrentHashMap<String, OfflineTask>()
 
-    @Synchronized
+    /** 已向对端广播过 OFFLINE 的设备；重连时必须补发 ONLINE，否则对端列表会一直停在离线。 */
+    private val offlineBroadcast = ConcurrentHashMap.newKeySet<String>()
+
     fun connected(deviceId: String, suppressBroadcast: Boolean = false) {
         val pending = pendingOffline.remove(deviceId)
-        val reconnect = pending != null
+        val wasBroadcastOffline = offlineBroadcast.remove(deviceId)
         pending?.future?.cancel(false)
         val now = clock.instant()
         transactions.executeWithoutResult {
@@ -42,17 +44,23 @@ class PresenceService(
             device.online = true
             device.lastSeenAt = now
         }
-        if (!reconnect && !suppressBroadcast) broadcastPresence(deviceId, "DEVICE_ONLINE", now)
+        // 对端见过 OFFLINE 必须补 ONLINE；没有广播过离线且不是替换连接时保持安静，避免抖动。
+        if (wasBroadcastOffline || (!suppressBroadcast && pending == null)) {
+            broadcastPresence(deviceId, "DEVICE_ONLINE", now)
+        }
     }
 
     fun ping(deviceId: String) {
         val now = clock.instant()
         transactions.executeWithoutResult {
-            deviceRepository.findByIdForUpdate(deviceId)?.lastSeenAt = now
+            deviceRepository.findByIdForUpdate(deviceId)?.let { device ->
+                // PING 来自已注册连接：顺带纠正可能被旧连接竞态写成 false 的在线状态。
+                device.online = true
+                device.lastSeenAt = now
+            }
         }
     }
 
-    @Synchronized
     fun disconnected(deviceId: String) {
         val now = clock.instant()
         transactions.executeWithoutResult {
@@ -67,14 +75,17 @@ class PresenceService(
         }
     }
 
-    @Synchronized
     private fun finishOfflineGrace(deviceId: String, marker: Any) {
         val pending = pendingOffline[deviceId] ?: return
         if (pending.marker !== marker) return
-        // register() happens immediately before connected(); leaving the marker here lets
-        // connected() recognize the reconnect and suppress an ONLINE/OFFLINE flap.
-        if (gateway.isReachable(deviceId)) return
+        if (gateway.isReachable(deviceId)) {
+            // 连接已被重新注册：connected() 会处理在线状态。标记必须移除，
+            // 否则下一次正常连接会被误判为「宽限内重连」而不广播 ONLINE。
+            pendingOffline.remove(deviceId, pending)
+            return
+        }
         if (!pendingOffline.remove(deviceId, pending)) return
+        offlineBroadcast.add(deviceId)
         val now = clock.instant()
         val pairingResults = pairingRequestRepository.findByStatusAndDevice(PairingRequestStatus.PENDING, deviceId)
             .mapNotNull { terminalTransitions.expirePairing(it.id, now, onlyWhenDue = false) }

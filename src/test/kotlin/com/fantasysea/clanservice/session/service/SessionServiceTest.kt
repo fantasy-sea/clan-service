@@ -10,20 +10,29 @@ import com.fantasysea.clanservice.pairing.service.DeliveryCompensator
 import com.fantasysea.clanservice.session.entity.RemoteSession
 import com.fantasysea.clanservice.session.entity.RemoteSessionStatus
 import com.fantasysea.clanservice.session.repository.RemoteSessionRepository
+import com.fantasysea.clanservice.signaling.service.SignalCache
 import com.fantasysea.clanservice.websocket.WsEventGateway
+import com.fantasysea.clanservice.websocket.WsOutboundMessage
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Optional
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.context.ApplicationEventPublisher
 import org.mockito.ArgumentCaptor
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.anyString
 import org.mockito.ArgumentMatchers.eq
+import org.mockito.Mockito.atLeastOnce
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
@@ -32,6 +41,7 @@ class SessionServiceTest {
     private lateinit var sessions: RemoteSessionRepository
     private lateinit var locks: DeviceLockService
     private lateinit var gateway: WsEventGateway
+    private lateinit var signalCache: SignalCache
     private lateinit var service: SessionService
 
     @BeforeEach
@@ -39,6 +49,7 @@ class SessionServiceTest {
         sessions = mock(RemoteSessionRepository::class.java)
         locks = mock(DeviceLockService::class.java)
         gateway = mock(WsEventGateway::class.java)
+        signalCache = SignalCache(Clock.fixed(NOW, ZoneOffset.UTC))
         service = SessionService(
             sessions,
             mock(DeviceBindingRepository::class.java),
@@ -49,6 +60,7 @@ class SessionServiceTest {
             mock(DeliveryCompensator::class.java),
             Clock.fixed(NOW, ZoneOffset.UTC),
             mock(ApplicationEventPublisher::class.java),
+            signalCache,
         )
     }
 
@@ -115,7 +127,7 @@ class SessionServiceTest {
     }
 
     @Test
-    fun `connect is idempotent when already connected`() {
+    fun `connect when already connected re-sends only to the requesting device`() {
         val session = connected()
         `when`(sessions.findById(session.id)).thenReturn(Optional.of(session))
         `when`(sessions.findByIdForUpdate(session.id)).thenReturn(session)
@@ -124,7 +136,38 @@ class SessionServiceTest {
 
         assertEquals("CONNECTED", response.status)
         assertEquals(NOW, response.connectedAt)
-        verifyNoInteractions(gateway)
+        val event = sentTo("dev_controller").single()
+        assertEquals("SESSION_CONNECTED", event.type)
+        assertEquals(session.id, event.sessionId)
+        assertNotNull(event.requestId)
+        verify(gateway, never()).send(eq("dev_controlled"), any(WsOutboundMessage::class.java))
+        // 单播补发也进缓存，供请求方 ACK 后清理；对端不应有副本。
+        assertEquals(1, signalCache.drainForDevice("dev_controller").size)
+        assertTrue(signalCache.drainForDevice("dev_controlled").isEmpty())
+    }
+
+    @Test
+    fun `reliable establishment events use per target request ids`() {
+        val session = requesting()
+        `when`(sessions.findById(session.id)).thenReturn(Optional.of(session))
+        `when`(sessions.findByIdForUpdate(session.id)).thenReturn(session)
+        `when`(gateway.isReachable(anyString())).thenReturn(true)
+
+        service.accept("dev_controlled", session.id)
+
+        val controllerAccepted = sentTo("dev_controller").first { it.type == "CONTROL_RESULT" }
+        val controlledAccepted = sentTo("dev_controlled").first { it.type == "CONTROL_RESULT" }
+        assertNotEquals(controllerAccepted.requestId, controlledAccepted.requestId)
+        assertTrue(controllerAccepted.requestId!!.endsWith("dev_controller"))
+        assertTrue(controlledAccepted.requestId!!.endsWith("dev_controlled"))
+        assertTrue(controllerAccepted.requestId!!.length <= 128)
+        // SESSION_STARTED 是降级语义事件，刻意不进重放缓存。
+        assertNull(sentTo("dev_controller").first { it.type == "SESSION_STARTED" }.requestId)
+
+        signalCache.ack(controllerAccepted.requestId!!)
+        // 一端 ACK 不得删掉另一端的缓存。
+        assertEquals(1, signalCache.drainForDevice("dev_controlled").size)
+        assertTrue(signalCache.drainForDevice("dev_controller").isEmpty())
     }
 
     @Test
@@ -201,14 +244,15 @@ class SessionServiceTest {
         assertEquals(ErrorCode.SESSION_INVALID_STATE, wrongState.errorCode)
     }
 
+    private fun sentTo(deviceId: String): List<WsOutboundMessage> {
+        val captor = ArgumentCaptor.forClass(WsOutboundMessage::class.java)
+        verify(gateway, atLeastOnce()).send(eq(deviceId) ?: deviceId, captor.capture())
+        return captor.allValues
+    }
+
     private fun assertEventSent(deviceId: String, type: String, sessionId: String) {
-        val event = ArgumentCaptor.forClass(com.fantasysea.clanservice.websocket.WsOutboundMessage::class.java)
-        verify(gateway).send(
-            eq(deviceId) ?: deviceId,
-            event.capture() ?: com.fantasysea.clanservice.websocket.WsOutboundMessage("unused", timestamp = 0),
-        )
-        assertEquals(type, event.value.type)
-        assertEquals(sessionId, event.value.sessionId)
+        val event = sentTo(deviceId).first { it.type == type }
+        assertEquals(sessionId, event.sessionId)
     }
 
     private fun requesting() = RemoteSession(

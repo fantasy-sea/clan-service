@@ -55,6 +55,15 @@ class WsMessageRouter(
                 ClientMessageType.CALL_CANCEL -> calls.cancel(deviceId, sid, requireRequestId(requestId), payload)
                 ClientMessageType.CALL_END -> calls.end(deviceId, sid, requireRequestId(requestId), payload)
                 ClientMessageType.CALL_MUTE -> calls.mute(deviceId, sid, requireRequestId(requestId), payload)
+                ClientMessageType.SIGNAL_ACK -> signaling.ack(requireRequestId(requestId))
+            }
+            when (inbound) {
+                ClientMessageType.CALL_END,
+                ClientMessageType.CALL_REJECT,
+                ClientMessageType.CALL_CANCEL,
+                -> signaling.clearSessionSignals(sid)
+
+                else -> Unit
             }
             null
         } catch (ex: BusinessException) {
@@ -72,8 +81,11 @@ class WsMessageRouter(
         }
     }
 
+    /** 认证成功后由处理器调用，补发断连窗口内的未确认信令。 */
+    fun replaySignalsForDevice(deviceId: String) = signaling.replayForDevice(deviceId)
+
     private fun requireSessionId(sessionId: String?): String {
-        if (sessionId == null || sessionId.isBlank() || sessionId.length > MAX_SESSION_ID_LENGTH) {
+        if (sessionId.isNullOrBlank() || sessionId.length > MAX_SESSION_ID_LENGTH) {
             throw BusinessException(ErrorCode.INVALID_PARAMETER, "Invalid sessionId")
         }
         return sessionId
@@ -139,7 +151,8 @@ enum class ClientMessageType(val wire: String) {
     CALL_REJECT("CALL_REJECT"),
     CALL_CANCEL("CALL_CANCEL"),
     CALL_END("CALL_END"),
-    CALL_MUTE("CALL_MUTE");
+    CALL_MUTE("CALL_MUTE"),
+    SIGNAL_ACK("SIGNAL_ACK");
 
     companion object {
         private val byWire = entries.associateBy { it.wire }

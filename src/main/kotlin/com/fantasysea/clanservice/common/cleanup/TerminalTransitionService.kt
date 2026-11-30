@@ -21,7 +21,7 @@ data class SessionTerminatedEvent(
     val reason: String,
 )
 
-enum class SessionTermination { REQUEST_TIMEOUT, CONNECT_TIMEOUT, DEVICE_OFFLINE, SERVER_RESTART }
+enum class SessionTermination { REQUEST_TIMEOUT, CONNECT_TIMEOUT, DEVICE_OFFLINE, SERVER_RESTART, MAX_DURATION }
 
 @Service
 class TerminalTransitionService(
@@ -89,6 +89,15 @@ class TerminalTransitionService(
                     session.failedAt = now
                     eventType = "SESSION_FAILED"
                 }
+            }
+            SessionTermination.MAX_DURATION -> {
+                // 兜底：两端 WS 都健康但客户端崩溃/媒体静默失效时，CONNECTED 会永久残留，
+                // 之后所有 create 都会被 SESSION_CONFLICT 挡住，只能等重启。
+                if (session.status != RemoteSessionStatus.CONNECTED) return null
+                session.status = RemoteSessionStatus.ENDED
+                session.endedAt = now
+                reason = "SESSION_MAX_DURATION"
+                eventType = "SESSION_ENDED"
             }
         }
         session.failureReason = reason

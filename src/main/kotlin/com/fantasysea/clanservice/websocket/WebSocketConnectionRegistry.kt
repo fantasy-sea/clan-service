@@ -15,11 +15,16 @@ class WebSocketConnectionRegistry(private val objectMapper: ObjectMapper) : WsEv
         const val REPLACED_CLOSE_CODE = 4001
         const val SEND_TIMEOUT_MS = 10_000
         const val SEND_BUFFER_BYTES = 65_536
+        /** 最近一次入站帧超过该时间即视为半开连接：客户端每 20s 一个 PING，留 3 个周期余量。 */
+        const val LIVENESS_TIMEOUT_MS = 60_000L
     }
     /**
      * 连接会话信息
      */
-    private data class Connection(val raw: WebSocketSession, val safe: WebSocketSession)
+    private class Connection(val raw: WebSocketSession, val safe: WebSocketSession) {
+        @Volatile
+        var lastActivityMillis: Long = System.currentTimeMillis()
+    }
 
     /**
      *  当前活跃设备连接（一个设备只保留最新一条）
@@ -71,11 +76,23 @@ class WebSocketConnectionRegistry(private val objectMapper: ObjectMapper) : WsEv
 
     fun deviceId(session: WebSocketSession): String? = deviceBySession[session.id]
 
-    override fun isReachable(deviceId: String): Boolean = byDevice[deviceId]?.raw?.isOpen == true
+    /** 收到任何已认证入站帧时刷新活跃时间；用于区分「socket 开着但对端已失联」。 */
+    fun touch(deviceId: String) {
+        byDevice[deviceId]?.lastActivityMillis = System.currentTimeMillis()
+    }
+
+    override fun isReachable(deviceId: String): Boolean {
+        val connection = byDevice[deviceId] ?: return false
+        if (!connection.raw.isOpen) return false
+        return System.currentTimeMillis() - connection.lastActivityMillis <= LIVENESS_TIMEOUT_MS
+    }
 
     override fun send(deviceId: String, message: WsOutboundMessage): Boolean {
         val connection = byDevice[deviceId] ?: return false
         if (!connection.raw.isOpen) return false
+        // 半开连接上的写入通常不会立刻失败，必须先用入站活跃度判断可投递性；
+        // 返回 false 时上层会缓存/对账，而不是把帧写进黑洞。
+        if (System.currentTimeMillis() - connection.lastActivityMillis > LIVENESS_TIMEOUT_MS) return false
         return runCatching {
             connection.safe.sendMessage(TextMessage(objectMapper.writeValueAsString(message)))
             true

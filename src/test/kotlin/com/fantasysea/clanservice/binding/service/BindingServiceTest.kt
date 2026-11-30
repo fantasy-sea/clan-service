@@ -33,6 +33,7 @@ import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import org.springframework.context.ApplicationEventPublisher
 
 class BindingServiceTest {
     private lateinit var bindings: DeviceBindingRepository
@@ -57,6 +58,7 @@ class BindingServiceTest {
             gateway,
             AfterCommitExecutor(),
             Clock.fixed(NOW, ZoneOffset.UTC),
+            mock(ApplicationEventPublisher::class.java),
         )
     }
 

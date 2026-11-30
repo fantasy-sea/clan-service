@@ -65,6 +65,13 @@ interface RemoteSessionRepository : JpaRepository<RemoteSession, String> {
         pageable: Pageable
     ): List<RemoteSession>
 
+    /** 查询指定状态且 connectedAt 早于 cutoff 的会话，用于 CONNECTED 会话的最长时长兜底。 */
+    fun findByStatusAndConnectedAtBefore(
+        status: RemoteSessionStatus,
+        cutoff: Instant,
+        pageable: Pageable
+    ): List<RemoteSession>
+
     /**
      * 查询远程会话中状态为指定状态范围的的会话
      */

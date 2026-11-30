@@ -55,7 +55,7 @@ class SecureHandshakeInterceptor : HandshakeInterceptor {
             response.setStatusCode(HttpStatus.BAD_REQUEST)
             return false
         }
-        attributes[ClanWebSocketHandler.REMOTE_IP_ATTRIBUTE] = request.remoteAddress?.address?.hostAddress ?: "unknown"
+        attributes[ClanWebSocketHandler.REMOTE_IP_ATTRIBUTE] = request.remoteAddress.address?.hostAddress ?: "unknown"
         return true
     }
 

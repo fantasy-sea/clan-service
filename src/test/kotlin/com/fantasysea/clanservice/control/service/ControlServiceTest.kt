@@ -1,5 +1,6 @@
 package com.fantasysea.clanservice.control.service
 
+import com.fantasysea.clanservice.call.service.CallService
 import com.fantasysea.clanservice.common.exception.BusinessException
 import com.fantasysea.clanservice.common.exception.ErrorCode
 import com.fantasysea.clanservice.common.ratelimit.InMemoryRateLimiter
@@ -23,6 +24,7 @@ import tools.jackson.databind.json.JsonMapper
 
 class ControlServiceTest {
     private lateinit var sessions: SessionService
+    private lateinit var callService: CallService
     private lateinit var gateway: RecordingGateway
     private lateinit var service: ControlService
     private val mapper = JsonMapper.builder().build()
@@ -30,8 +32,9 @@ class ControlServiceTest {
     @BeforeEach
     fun setUp() {
         sessions = mock(SessionService::class.java)
+        callService = mock(CallService::class.java)
         gateway = RecordingGateway()
-        service = ControlService(sessions, gateway, InMemoryRateLimiter(CLOCK), CLOCK)
+        service = ControlService(sessions, callService, gateway, InMemoryRateLimiter(CLOCK), CLOCK)
     }
 
     @Test
@@ -189,6 +192,19 @@ class ControlServiceTest {
         assertEquals("PERMISSION_STATUS", event.type)
         assertEquals(true, event.payloadValue()["screenCapture"])
         assertEquals(false, event.payloadValue()["accessibility"])
+    }
+
+    @Test
+    fun `control is rejected when a call is ringing on the session`() {
+        `when`(sessions.requireRelay("dev_controller", "session_1", CONNECTED_ONLY)).thenReturn(relay())
+        `when`(callService.isCallRinging("session_1")).thenReturn(true)
+
+        val error = assertThrows(BusinessException::class.java) {
+            service.control("dev_controller", "ctl-call-1", "session_1", payload("""{"action":"TAP","x":0.5,"y":0.5}"""))
+        }
+
+        assertEquals(ErrorCode.CONTROL_NOT_ALLOWED, error.errorCode)
+        assertTrue(gateway.sent.isEmpty())
     }
 
     @Test

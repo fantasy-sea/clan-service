@@ -69,6 +69,12 @@ class LifecycleCleanupService(
                     "SESSION_FAILED", sessionId = it.sessionId, timestamp = clock.millis(), payload = mapOf("reason" to it.reason))
             }
         }
+        sessions.findByStatusAndConnectedAtBefore(RemoteSessionStatus.CONNECTED, now.minus(CONNECTED_MAX_DURATION), page()).forEach { session ->
+            terminalTransitions.terminateSession(session.id, now, SessionTermination.MAX_DURATION)?.let {
+                events += it.deviceIds to WsOutboundMessage(
+                    "SESSION_ENDED", sessionId = it.sessionId, timestamp = clock.millis(), payload = mapOf("reason" to it.reason))
+            }
+        }
         events.forEach { (targets, event) -> targets.forEach { gateway.send(it, event) } }
     }
 
@@ -88,6 +94,7 @@ class LifecycleCleanupService(
         val CODE_RETENTION: Duration = Duration.ofMinutes(10)
         val PAIRING_RETENTION: Duration = Duration.ofHours(24)
         val SESSION_RETENTION: Duration = Duration.ofDays(7)
+        val CONNECTED_MAX_DURATION: Duration = Duration.ofHours(2)
         val ACTIVE = setOf(RemoteSessionStatus.REQUESTING, RemoteSessionStatus.CONNECTING, RemoteSessionStatus.CONNECTED)
     }
 

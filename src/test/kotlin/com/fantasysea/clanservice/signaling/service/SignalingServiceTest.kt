@@ -166,6 +166,42 @@ class SignalingServiceTest {
         assertEquals(ErrorCode.DEVICE_OFFLINE, error.errorCode)
     }
 
+    @Test
+    fun `signal is replayed once after reconnect and removed by ack`() {
+        val cache = SignalCache(CLOCK)
+        val serviceWithCache = SignalingService(sessions, gateway, InMemoryRateLimiter(CLOCK), CLOCK, cache)
+        `when`(sessions.requireRelay("dev_controller", "session_1", ACTIVE)).thenReturn(relay())
+
+        serviceWithCache.offer("dev_controller", "sig-replay", "session_1", payload("""{"sdp":"v=0-replay"}"""))
+        gateway.sent.clear()
+
+        serviceWithCache.replayForDevice("dev_controlled")
+        assertEquals("WEBRTC_OFFER", gateway.sent.single().second.type)
+        assertEquals("sig-replay", gateway.sent.single().second.requestId)
+
+        serviceWithCache.replayForDevice("dev_controlled")
+        assertEquals(1, gateway.sent.size, "重放后必须移除缓存，避免重复协商")
+
+        serviceWithCache.offer("dev_controller", "sig-ack", "session_1", payload("""{"sdp":"v=0-ack"}"""))
+        gateway.sent.clear()
+        serviceWithCache.ack("sig-ack")
+        serviceWithCache.replayForDevice("dev_controlled")
+        assertTrue(gateway.sent.isEmpty(), "ACK 后不应再重放")
+
+        // 验证 SessionTerminatedEvent 自动清理该会话信令缓存
+        serviceWithCache.offer("dev_controller", "sig-terminated", "session_1", payload("""{"sdp":"v=0-term"}"""))
+        gateway.sent.clear()
+        serviceWithCache.onSessionTerminated(
+            com.fantasysea.clanservice.common.cleanup.SessionTerminatedEvent(
+                sessionId = "session_1",
+                deviceIds = listOf("dev_controller", "dev_controlled"),
+                reason = "ENDED_BY_DEVICE",
+            ),
+        )
+        serviceWithCache.replayForDevice("dev_controlled")
+        assertTrue(gateway.sent.isEmpty(), "SessionTerminatedEvent 后会话信令必须被清空，不再重放")
+    }
+
     private fun relay(status: RemoteSessionStatus = RemoteSessionStatus.CONNECTING) =
         SessionRelay("session_1", "dev_controller", "dev_controlled", status)
 

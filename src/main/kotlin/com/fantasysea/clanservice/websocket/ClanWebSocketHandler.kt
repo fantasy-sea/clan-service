@@ -56,6 +56,10 @@ class ClanWebSocketHandler(
     override fun handleTextMessage(session: WebSocketSession, message: TextMessage) {
         val state = states[session.id] ?: return
         state.lastActivityMillis = clock.millis()
+        if (state.authenticated) {
+            // 任何已认证入站帧都证明连接可用；registry 用它判断半开连接是否还能投递。
+            registry.deviceId(session)?.let(registry::touch)
+        }
         if (message.payload.toByteArray(Charsets.UTF_8).size > MAX_TEXT_BYTES) {
             sendError(session, null, "FRAME_TOO_LARGE", "Text frame exceeds 64 KiB")
             session.close(CloseStatus.TOO_BIG_TO_PROCESS)
@@ -120,11 +124,13 @@ class ClanWebSocketHandler(
             registry.send(
                 device.id, WsOutboundMessage(
                     "AUTH_SUCCESS", requestId = requestId, timestamp = clock.millis(), payload = mapOf(
-                        "deviceId" to device.id, "heartbeatIntervalSeconds" to 20, "idleTimeoutSeconds" to 60,
-                        "reconnectGraceSeconds" to 30,
+                        "deviceId" to device.id, "heartbeatIntervalSeconds" to 20, "idleTimeoutSeconds" to 120,
+                        "reconnectGraceSeconds" to 30, "signalAck" to true,
                     )
                 )
             )
+            // 客户端只有收到 AUTH_SUCCESS 才认为实时链路就绪；此时补发断连窗口的信令。
+            router.replaySignalsForDevice(device.id)
         } catch (ex: BusinessException) {
             failAuthentication(session, requestId, ex.errorCode, ex.retryAfterSeconds)
         } catch (ex: Exception) {
@@ -207,6 +213,7 @@ class ClanWebSocketHandler(
         const val REMOTE_IP_ATTRIBUTE = "remoteIp"
         const val MAX_TEXT_BYTES = 65_536
         val AUTH_TIMEOUT: Duration = Duration.ofSeconds(5)
-        val IDLE_TIMEOUT: Duration = Duration.ofSeconds(60)
+        // 120 s = 60 s 通话振铃上限 + 60 s 余量；确保通话等待弹窗期间 WS 不被空闲踢出。
+        val IDLE_TIMEOUT: Duration = Duration.ofSeconds(120)
     }
 }
