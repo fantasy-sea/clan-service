@@ -176,8 +176,8 @@ class MySql57MigrationIT {
         )
 
         val outcomes = runConcurrently(
-            { pairingService.verify(first, rawCode) },
-            { pairingService.verify(second, rawCode) },
+            { pairingService.verifyCode(first, rawCode) },
+            { pairingService.verifyCode(second, rawCode) },
         )
 
         assertEquals(1, outcomes.count { it == null })

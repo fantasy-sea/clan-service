@@ -91,7 +91,7 @@ class DeviceServiceImplTest {
 
         val oaid = "a".repeat(64)
         val androidId = "b".repeat(64)
-        val response = deviceService.register(
+        val response = deviceService.registerDevice(
             RegisterDeviceRequest(
                 deviceName = "爸爸的手机",
                 platform = "ANDROID",
@@ -137,7 +137,7 @@ class DeviceServiceImplTest {
         `when`(deviceTokenService.generate()).thenReturn("new-token")
         `when`(deviceTokenService.hash("new-token")).thenReturn("new-token-hash")
 
-        val response = deviceService.register(
+        val response = deviceService.registerDevice(
             RegisterDeviceRequest(
                 deviceName = "新名字",
                 platform = "ANDROID",
@@ -173,7 +173,7 @@ class DeviceServiceImplTest {
         `when`(deviceTokenService.generate()).thenReturn("new-token")
         `when`(deviceTokenService.hash("new-token")).thenReturn("new-token-hash")
 
-        val response = deviceService.register(
+        val response = deviceService.registerDevice(
             RegisterDeviceRequest(
                 deviceName = "妈妈的手机",
                 platform = "ANDROID",
@@ -221,7 +221,7 @@ class DeviceServiceImplTest {
         `when`(deviceTokenService.generate()).thenReturn("merged-token")
         `when`(deviceTokenService.hash("merged-token")).thenReturn("merged-token-hash")
 
-        val response = deviceService.register(
+        val response = deviceService.registerDevice(
             RegisterDeviceRequest(
                 deviceName = "新名字",
                 platform = "ANDROID",
@@ -269,7 +269,7 @@ class DeviceServiceImplTest {
         )
 
         val error = assertThrows(BusinessException::class.java) {
-            deviceService.register(
+            deviceService.registerDevice(
                 RegisterDeviceRequest(
                     deviceName = "手机",
                     platform = "ANDROID",
@@ -302,7 +302,7 @@ class DeviceServiceImplTest {
         `when`(deviceTokenService.generate()).thenReturn("legacy-token")
         `when`(deviceTokenService.hash("legacy-token")).thenReturn("legacy-token-hash")
 
-        val response = deviceService.register(
+        val response = deviceService.registerDevice(
             RegisterDeviceRequest(
                 deviceName = "爸爸的手机",
                 platform = "ANDROID",
@@ -316,7 +316,7 @@ class DeviceServiceImplTest {
     @Test
     fun `register rejects missing identifiers`() {
         val ex = assertThrows(BusinessException::class.java) {
-            deviceService.register(RegisterDeviceRequest(deviceName = "手机", platform = "ANDROID"))
+            deviceService.registerDevice(RegisterDeviceRequest(deviceName = "手机", platform = "ANDROID"))
         }
         assertEquals(ErrorCode.INVALID_PARAMETER, ex.errorCode)
     }
@@ -324,7 +324,7 @@ class DeviceServiceImplTest {
     @Test
     fun `register rejects mismatched legacy and android id fingerprints`() {
         val ex = assertThrows(BusinessException::class.java) {
-            deviceService.register(
+            deviceService.registerDevice(
                 RegisterDeviceRequest(
                     deviceName = "手机",
                     platform = "ANDROID",
@@ -339,7 +339,7 @@ class DeviceServiceImplTest {
     @Test
     fun `register rejects unknown platform`() {
         val ex = assertThrows(BusinessException::class.java) {
-            deviceService.register(
+            deviceService.registerDevice(
                 RegisterDeviceRequest(
                     deviceName = "手机",
                     platform = "WINDOWS",

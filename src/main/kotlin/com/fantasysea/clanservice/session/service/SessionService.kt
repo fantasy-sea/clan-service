@@ -24,6 +24,9 @@ import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
+/*
+应用会话服务
+ */
 @Service
 class SessionService(
     private val sessionRepository: RemoteSessionRepository,
@@ -38,23 +41,40 @@ class SessionService(
     // 终态事件的短时重放缓存；默认值仅用于直接构造的单测。
     private val signalCache: SignalCache = SignalCache(clock),
 ) {
+    companion object {
+        val REQUEST_TTL: Duration = Duration.ofSeconds(60)
+        val CONNECT_TTL: Duration = Duration.ofSeconds(120)
+
+        /** 与 WsMessageRouter 的入站 requestId 上限保持一致，避免 ACK 被协议层拒绝。 */
+        private const val MAX_EVENT_REQUEST_ID_LENGTH = 128
+    }
+
     private val log = LoggerFactory.getLogger(SessionService::class.java)
 
     @Transactional(noRollbackFor = [BusinessException::class])
     fun create(controllerId: String, controlledId: String): SessionResponse {
+        //判断是否自己的设备连接自己的设备
         if (controllerId == controlledId) throw BusinessException(ErrorCode.DEVICES_NOT_BOUND)
-        val (controller, controlled) = deviceLockService.lockPair(controllerId, controlledId)
+
+        //判断传入的设备间是否有匹配关系
         val (low, high) = normalize(controllerId, controlledId)
         if (!bindingRepository.existsByDeviceLowIdAndDeviceHighId(low, high)) {
             throw BusinessException(ErrorCode.DEVICES_NOT_BOUND)
         }
-        val now = clock.instant()
-        val active = sessionRepository.findActiveForDevicesForUpdate(controllerId, controlledId, RemoteSession.ACTIVE_STATUSES)
-        active.forEach { existing -> expireIfDue(existing, now) }
-        if (active.any { it.isActive() }) throw BusinessException(ErrorCode.SESSION_CONFLICT)
+
+        //判断这两设备的websocket 是否连接成功
         if (!gateway.isReachable(controllerId) || !gateway.isReachable(controlledId)) {
             throw BusinessException(ErrorCode.DEVICE_OFFLINE)
         }
+
+        //给设备加锁
+        val (controller, controlled) = deviceLockService.lockPair(controllerId, controlledId)
+        val now = clock.instant()
+        val activeSessionsList =
+            sessionRepository.findActiveForDevicesForUpdate(controllerId, controlledId, RemoteSession.ACTIVE_STATUSES)
+        if (activeSessionsList.any { it.isActive() }) throw BusinessException(ErrorCode.SESSION_CONFLICT)
+        activeSessionsList.forEach { session -> expireIfDue(session, now) }
+        //构建远程会话对象
         val session = RemoteSession(
             id = "session_${ulidGenerator.ulid()}",
             controllerDeviceId = controllerId,
@@ -67,9 +87,20 @@ class SessionService(
         afterCommit.execute {
             // CONTROL_REQUEST 也进入短时重放缓存：被控端在 accept 前瞬间断线/重连时，
             // 不能只靠一次瞬时投递（否则控制端会一直等，用户永远看不到确认框）。
-            val request = event("CONTROL_REQUEST", session, mapOf(
-                "controller" to controller.summary(), "expiresAt" to session.expiresAt,
-            )).copy(requestId = sessionEventRequestId(session, "CONTROL_REQUEST", controlledId))
+            val request = event(
+                "CONTROL_REQUEST",
+                session,
+                mapOf(
+                    "controller" to controller.summary(),
+                    "expiresAt" to session.expiresAt,
+                )
+            ).copy(
+                requestId = sessionEventRequestId(
+                    session,
+                    "CONTROL_REQUEST",
+                    controlledId
+                )
+            )
             signalCache.put(controlledId, request)
             val delivered = gateway.send(controlledId, request)
             if (!delivered) {
@@ -86,7 +117,8 @@ class SessionService(
 
     @Transactional(readOnly = true)
     fun get(deviceId: String, sessionId: String): SessionResponse {
-        val session = sessionRepository.findById(sessionId).orElseThrow { BusinessException(ErrorCode.SESSION_NOT_FOUND) }
+        val session =
+            sessionRepository.findById(sessionId).orElseThrow { BusinessException(ErrorCode.SESSION_NOT_FOUND) }
         requireParticipant(session, deviceId)
         return SessionResponse.from(session)
     }
@@ -99,12 +131,24 @@ class SessionService(
         val now = clock.instant()
         if (!now.isBefore(session.expiresAt)) {
             fail(session, now, "REQUEST_EXPIRED")
-            afterCommit.execute { sendBoth(session, event("CONTROL_RESULT", session, controlResult("EXPIRED")), reliable = true) }
+            afterCommit.execute {
+                sendBoth(
+                    session,
+                    event("CONTROL_RESULT", session, controlResult("EXPIRED")),
+                    reliable = true
+                )
+            }
             throw BusinessException(ErrorCode.SESSION_REQUEST_EXPIRED)
         }
         if (!gateway.isReachable(session.controllerDeviceId) || !gateway.isReachable(session.controlledDeviceId)) {
             fail(session, now, "DEVICE_OFFLINE")
-            afterCommit.execute { sendBoth(session, event("CONTROL_RESULT", session, controlResult("FAILED", "DEVICE_OFFLINE")), reliable = true) }
+            afterCommit.execute {
+                sendBoth(
+                    session,
+                    event("CONTROL_RESULT", session, controlResult("FAILED", "DEVICE_OFFLINE")),
+                    reliable = true
+                )
+            }
             throw BusinessException(ErrorCode.DEVICE_OFFLINE)
         }
         session.status = RemoteSessionStatus.CONNECTING
@@ -114,7 +158,11 @@ class SessionService(
             // 控制端靠 ACCEPTED 才能从 REQUESTING 进入 CONNECTING 并开始协商；丢失后
             // 只能等 REST 对账，故与终态一样进入短时重放缓存。
             sendBoth(session, event("CONTROL_RESULT", session, controlResult("ACCEPTED")), reliable = true)
-            sendBoth(session, event("SESSION_STARTED", session, mapOf("connectExpiresAt" to session.connectExpiresAt)), reliable = true)
+            sendBoth(
+                session,
+                event("SESSION_STARTED", session, mapOf("connectExpiresAt" to session.connectExpiresAt)),
+                reliable = true
+            )
         }
         return SessionResponse.from(session)
     }
@@ -142,15 +190,24 @@ class SessionService(
         if (session.connectExpiresAt?.let { now.isBefore(it) } != true) {
             fail(session, now, "CONNECT_TIMEOUT")
             afterCommit.execute {
-                sendBoth(session, event("SESSION_FAILED", session, mapOf("reason" to "CONNECT_TIMEOUT")), reliable = true)
+                sendBoth(
+                    session,
+                    event("SESSION_FAILED", session, mapOf("reason" to "CONNECT_TIMEOUT")),
+                    reliable = true
+                )
             }
             throw BusinessException(ErrorCode.SESSION_CONNECT_TIMEOUT)
         }
-        val peerId = if (deviceId == session.controllerDeviceId) session.controlledDeviceId else session.controllerDeviceId
+        val peerId =
+            if (deviceId == session.controllerDeviceId) session.controlledDeviceId else session.controllerDeviceId
         if (!gateway.isReachable(peerId)) {
             fail(session, now, "DEVICE_OFFLINE")
             afterCommit.execute {
-                sendBoth(session, event("SESSION_FAILED", session, mapOf("reason" to "DEVICE_OFFLINE")), reliable = true)
+                sendBoth(
+                    session,
+                    event("SESSION_FAILED", session, mapOf("reason" to "DEVICE_OFFLINE")),
+                    reliable = true
+                )
             }
             throw BusinessException(ErrorCode.DEVICE_OFFLINE)
         }
@@ -172,7 +229,8 @@ class SessionService(
         sessionId: String,
         allowed: Set<RemoteSessionStatus>,
     ): SessionRelay {
-        val session = sessionRepository.findById(sessionId).orElseThrow { BusinessException(ErrorCode.SESSION_NOT_FOUND) }
+        val session =
+            sessionRepository.findById(sessionId).orElseThrow { BusinessException(ErrorCode.SESSION_NOT_FOUND) }
         if (!session.involves(deviceId)) throw BusinessException(ErrorCode.SESSION_NOT_ALLOWED)
         if (session.status !in allowed) throw BusinessException(ErrorCode.SESSION_INVALID_STATE)
         return SessionRelay(session.id, session.controllerDeviceId, session.controlledDeviceId, session.status)
@@ -186,13 +244,25 @@ class SessionService(
         val now = clock.instant()
         if (!now.isBefore(session.expiresAt)) {
             fail(session, now, "REQUEST_EXPIRED")
-            afterCommit.execute { sendBoth(session, event("CONTROL_RESULT", session, controlResult("EXPIRED")), reliable = true) }
+            afterCommit.execute {
+                sendBoth(
+                    session,
+                    event("CONTROL_RESULT", session, controlResult("EXPIRED")),
+                    reliable = true
+                )
+            }
             throw BusinessException(ErrorCode.SESSION_REQUEST_EXPIRED)
         }
         session.status = RemoteSessionStatus.REJECTED
         session.rejectedAt = now
         publishTerminated(session, "REJECTED")
-        afterCommit.execute { sendBoth(session, event("CONTROL_RESULT", session, controlResult("REJECTED")), reliable = true) }
+        afterCommit.execute {
+            sendBoth(
+                session,
+                event("CONTROL_RESULT", session, controlResult("REJECTED")),
+                reliable = true
+            )
+        }
         return SessionResponse.from(session)
     }
 
@@ -204,12 +274,19 @@ class SessionService(
         session.status = RemoteSessionStatus.ENDED
         session.endedAt = clock.instant()
         publishTerminated(session, "ENDED_BY_DEVICE")
-        afterCommit.execute { sendBoth(session, event("SESSION_ENDED", session, mapOf("reason" to "ENDED_BY_DEVICE")), reliable = true) }
+        afterCommit.execute {
+            sendBoth(
+                session,
+                event("SESSION_ENDED", session, mapOf("reason" to "ENDED_BY_DEVICE")),
+                reliable = true
+            )
+        }
         return SessionResponse.from(session)
     }
 
     private fun lockSessionAndDevices(sessionId: String): RemoteSession {
-        val initial = sessionRepository.findById(sessionId).orElseThrow { BusinessException(ErrorCode.SESSION_NOT_FOUND) }
+        val initial =
+            sessionRepository.findById(sessionId).orElseThrow { BusinessException(ErrorCode.SESSION_NOT_FOUND) }
         deviceLockService.lockPair(initial.controllerDeviceId, initial.controlledDeviceId)
         return sessionRepository.findByIdForUpdate(sessionId) ?: throw BusinessException(ErrorCode.SESSION_NOT_FOUND)
     }
@@ -235,16 +312,36 @@ class SessionService(
         afterCommit.execute { publisher.publishEvent(SessionTerminatedEvent(session.id, deviceIds, reason)) }
     }
 
+    /**
+    给指定会话中的双方设备发送对应状态广播
+     */
     private fun expireIfDue(session: RemoteSession, now: java.time.Instant) {
-        when {
-            session.status == RemoteSessionStatus.REQUESTING && !now.isBefore(session.expiresAt) -> {
+        when (session.status) {
+            // 若会话处于请求阶段则发送连接请求广播
+            RemoteSessionStatus.REQUESTING if !now.isBefore(session.expiresAt) -> {
                 fail(session, now, "REQUEST_EXPIRED")
-                afterCommit.execute { sendBoth(session, event("CONTROL_RESULT", session, controlResult("EXPIRED")), reliable = true) }
+                afterCommit.execute {
+                    sendBoth(
+                        session,
+                        event("CONTROL_RESULT", session, controlResult("EXPIRED")),
+                        reliable = true
+                    )
+                }
             }
-            session.status == RemoteSessionStatus.CONNECTING && session.connectExpiresAt?.let { !now.isBefore(it) } == true -> {
+
+            //若会话处于连接中状态则发送建立会话失败广播
+            RemoteSessionStatus.CONNECTING if session.connectExpiresAt?.let { !now.isBefore(it) } == true -> {
                 fail(session, now, "CONNECT_TIMEOUT")
-                afterCommit.execute { sendBoth(session, event("SESSION_FAILED", session, mapOf("reason" to "CONNECT_TIMEOUT")), reliable = true) }
+                afterCommit.execute {
+                    sendBoth(
+                        session,
+                        event("SESSION_FAILED", session, mapOf("reason" to "CONNECT_TIMEOUT")),
+                        reliable = true
+                    )
+                }
             }
+
+            else -> Unit
         }
     }
 
@@ -311,11 +408,4 @@ class SessionService(
     private fun normalize(a: String, b: String) = if (a < b) a to b else b to a
     private fun Device.summary() = DeviceSummary(id, deviceName, platform, model, androidVersion)
 
-    companion object {
-        val REQUEST_TTL: Duration = Duration.ofSeconds(60)
-        val CONNECT_TTL: Duration = Duration.ofSeconds(120)
-
-        /** 与 WsMessageRouter 的入站 requestId 上限保持一致，避免 ACK 被协议层拒绝。 */
-        private const val MAX_EVENT_REQUEST_ID_LENGTH = 128
-    }
 }

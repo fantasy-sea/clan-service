@@ -1,6 +1,8 @@
 # clan-service — 家庭远程助手后端
 
-`clan-service` 是双 Android 设备远程协助的单实例后端。本期已实现 P0–P4：设备、配对、绑定、在线状态、远程会话协商，以及 WebRTC 信令（offer/answer/ICE）、会话 `CONNECTED` 状态和远程控制消息转发。服务端只做信令与控制转发，视频媒体仍由两端 WebRTC 直接传输（必要时经独立 TURN）。
+`clan-service` 是双 Android 设备远程协助的单实例后端。
+本期已实现 P0–P4：设备、配对、绑定、在线状态、远程会话协商，以及 WebRTC 信令（offer/answer/ICE）、会话 `CONNECTED` 状态和远程控制消息转发。
+服务端只做信令与控制转发，视频媒体仍由两端 WebRTC 直接传输（必要时经独立 TURN）。
 
 仓库根目录的早期设计稿仅作历史参考；事件名和对外契约以本 README 及 `docs/` 为准。
 
@@ -8,7 +10,8 @@
 
 - Kotlin 2.3、Java 21 字节码目标（本机使用 Java 25 构建验证）、Spring Boot 4.1、Spring Web MVC、原生 WebSocket
 - Spring Data JPA、Hibernate（`ddl-auto=validate`）、Flyway V1–V5
-- MySQL 5.7，所有持久化时间为 UTC `DATETIME(6)`；Hibernate 7 默认方言会生成 MySQL 8 才支持的 `FOR UPDATE OF <alias>`，必须显式使用 `MySQL57Dialect`（见 `application.yml`），否则所有悲观锁查询（配对码生成、WebSocket 认证等）都会 1064
+- MySQL 5.7，所有持久化时间为 UTC `DATETIME(6)`；Hibernate 7 默认方言会生成 MySQL 8 才支持的 `FOR UPDATE OF <alias>`，
+- 必须显式使用 `MySQL57Dialect`（见 `application.yml`），否则所有悲观锁查询（配对码生成、WebSocket 认证等）都会 1064
 - 单实例内存连接表与限流器；禁止横向扩容，不使用 STOMP、Redis、队列或离线推送
 - REST 成功统一返回 HTTP 200 和 `{code,message,data}`；受保护接口使用 `Authorization: Bearer <deviceToken>`
 
@@ -29,11 +32,14 @@ CREATE DATABASE IF NOT EXISTS clan_service
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-复制本地配置模板并填写数据库连接和至少 32 UTF-8 字节的 HMAC 密钥：
+数据库连接通过环境变量注入。未设置时回落到 `application.yml` 的本地默认值（`localhost:3306/clan_service`，用户 `root`、空密码）：
 
 ```powershell
-Copy-Item src/main/resources/application-local.example.yml src/main/resources/application-local.yml
-$env:SPRING_PROFILES_ACTIVE='local'
+$env:MYSQL_HOST=''
+$env:MYSQL_PORT=''
+$env:MYSQL_DATABASE=''
+$env:MYSQL_USER='root'
+$env:MYSQL_PASSWORD=''
 .\mvnw.cmd spring-boot:run
 ```
 

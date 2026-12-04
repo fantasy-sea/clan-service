@@ -72,7 +72,7 @@ class WebSocketWorkflowIT {
                 expiresAt = now.plusSeconds(60),
                 createdAt = now,
             ))
-            val request = pairingService.verify(firstId, rawCode)
+            val request = pairingService.verifyCode(firstId, rawCode)
             assertEquals(request.requestId, second.await("PAIRING_REQUEST").path("requestId").asText())
 
             pairingService.accept(secondId, request.requestId)

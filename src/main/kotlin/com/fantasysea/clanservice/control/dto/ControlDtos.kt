@@ -87,7 +87,7 @@ data class ControlResultPayload(
         const val SCOPE = "COMMAND"
         private const val MAX_SCOPE_BYTES = 16
         private const val MAX_RESULT_BYTES = 16
-        private const val MAX_REASON_BYTES = 64
+        private const val MAX_REASON_BYTES = 256
 
         fun parse(payload: JsonNode): ControlResultPayload {
             if (payload.requiredText("scope", MAX_SCOPE_BYTES) != SCOPE) {

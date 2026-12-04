@@ -70,7 +70,7 @@ class DeviceControllerTest {
     @Test
     fun `register returns success envelope`() {
         `when`(
-            deviceService.register(
+            deviceService.registerDevice(
                 RegisterDeviceRequest(
                     deviceName = "爸爸的手机",
                     platform = "ANDROID",
@@ -103,7 +103,7 @@ class DeviceControllerTest {
     @Test
     fun `register without any identifier returns 40001`() {
         `when`(
-            deviceService.register(
+            deviceService.registerDevice(
                 RegisterDeviceRequest(deviceName = "爸爸的手机", platform = "ANDROID"),
             ),
         ).thenThrow(BusinessException(ErrorCode.INVALID_PARAMETER, "at least one device identifier is required"))
@@ -160,7 +160,7 @@ class DeviceControllerTest {
     @Test
     fun `register with unknown platform returns 40001 envelope`() {
         `when`(
-            deviceService.register(
+            deviceService.registerDevice(
                 RegisterDeviceRequest(
                     deviceName = "手机",
                     platform = "WINDOWS",
@@ -184,7 +184,7 @@ class DeviceControllerTest {
     @Test
     fun `register identity conflict returns 40006`() {
         `when`(
-            deviceService.register(
+            deviceService.registerDevice(
                 RegisterDeviceRequest(
                     deviceName = "手机",
                     platform = "ANDROID",

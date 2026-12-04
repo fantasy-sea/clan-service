@@ -15,9 +15,15 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
+/**
+ * 设备配对相关接口
+ */
 @RestController
 @RequestMapping("/api/v1/pairing")
 class PairingController(private val pairingService: PairingService) {
+    /**
+     * 创建配对码
+     */
     @PostMapping("/codes")
     fun createCode(@RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String): ApiResponse<PairingCodeResponse> =
         ApiResponse.success(pairingService.createCode(deviceId))
@@ -26,7 +32,7 @@ class PairingController(private val pairingService: PairingService) {
     fun verify(
         @RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String,
         @Valid @RequestBody request: VerifyPairingCodeRequest,
-    ): ApiResponse<PairingVerifyResponse> = ApiResponse.success(pairingService.verify(deviceId, request.pairingCode))
+    ): ApiResponse<PairingVerifyResponse> = ApiResponse.success(pairingService.verifyCode(deviceId, request.pairingCode))
 
     @PostMapping("/requests/{requestId}/accept")
     fun accept(

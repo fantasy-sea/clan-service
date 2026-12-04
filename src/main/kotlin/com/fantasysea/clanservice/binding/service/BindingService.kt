@@ -1,7 +1,7 @@
 package com.fantasysea.clanservice.binding.service
 
 import com.fantasysea.clanservice.binding.dto.BindingResponse
-import com.fantasysea.clanservice.binding.dto.UpdateBindingRequest
+import com.fantasysea.clanservice.binding.dto.BindingRequest
 import com.fantasysea.clanservice.binding.repository.DeviceBindingRepository
 import com.fantasysea.clanservice.common.cleanup.SessionTerminatedEvent
 import com.fantasysea.clanservice.common.exception.BusinessException
@@ -65,7 +65,7 @@ class BindingService(
      * 自身、未绑定和第三方统一返回 BINDING_NOT_FOUND，避免泄露设备是否存在。
      */
     @Transactional
-    fun rename(deviceId: String, peerId: String, request: UpdateBindingRequest): BindingResponse {
+    fun rename(deviceId: String, peerId: String, request: BindingRequest): BindingResponse {
         if (deviceId == peerId) throw BusinessException(ErrorCode.BINDING_NOT_SELF)
         val name = request.deviceName.trim()
         if (name.isEmpty()) throw BusinessException(ErrorCode.INVALID_PARAMETER, "设备名不能为空")

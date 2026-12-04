@@ -6,6 +6,12 @@ import jakarta.validation.constraints.NotBlank
 
 data class CreateSessionRequest(@field:NotBlank val targetDeviceId: String)
 
+data class SessionCallResponse(
+    val callId: String,
+    val status: String,
+    val reason: String? = null,
+)
+
 data class SessionResponse(
     val sessionId: String,
     val controllerDeviceId: String,
@@ -20,6 +26,7 @@ data class SessionResponse(
     val endedAt: Instant?,
     val failedAt: Instant?,
     val failureReason: String?,
+    val call: SessionCallResponse? = null,
 ) {
     companion object {
         fun from(session: RemoteSession) = SessionResponse(

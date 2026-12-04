@@ -1,7 +1,7 @@
 package com.fantasysea.clanservice.binding.controller
 
 import com.fantasysea.clanservice.binding.dto.BindingResponse
-import com.fantasysea.clanservice.binding.dto.UpdateBindingRequest
+import com.fantasysea.clanservice.binding.dto.BindingRequest
 import com.fantasysea.clanservice.binding.service.BindingService
 import com.fantasysea.clanservice.common.exception.BusinessException
 import com.fantasysea.clanservice.common.exception.ErrorCode
@@ -128,7 +128,7 @@ class BindingControllerTest {
 
     @Test
     fun `patch binding renames the peer device`() {
-        `when`(bindingService.rename(authenticatedDeviceId, peerDeviceId, UpdateBindingRequest("新名字")))
+        `when`(bindingService.rename(authenticatedDeviceId, peerDeviceId, BindingRequest("新名字")))
             .thenReturn(bindingResponse.copy(deviceName = "新名字"))
 
         mockMvc.perform(
@@ -161,7 +161,7 @@ class BindingControllerTest {
 
     @Test
     fun `patch unknown binding returns 40201 envelope`() {
-        `when`(bindingService.rename(authenticatedDeviceId, peerDeviceId, UpdateBindingRequest("新名字")))
+        `when`(bindingService.rename(authenticatedDeviceId, peerDeviceId, BindingRequest("新名字")))
             .thenThrow(BusinessException(ErrorCode.BINDING_NOT_FOUND))
 
         mockMvc.perform(

@@ -7,7 +7,7 @@ import com.fantasysea.clanservice.device.dto.UpdateDeviceRequest
 
 interface DeviceService {
 
-    fun register(request: RegisterDeviceRequest): RegisterDeviceResponse
+    fun registerDevice(request: RegisterDeviceRequest): RegisterDeviceResponse
 
     fun getDevice(deviceId: String): DeviceResponse
 

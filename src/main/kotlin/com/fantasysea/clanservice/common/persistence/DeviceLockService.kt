@@ -6,6 +6,9 @@ import com.fantasysea.clanservice.device.entity.Device
 import com.fantasysea.clanservice.device.repository.DeviceRepository
 import org.springframework.stereotype.Component
 
+/*
+设备锁服务
+ */
 @Component
 class DeviceLockService(private val deviceRepository: DeviceRepository) {
     /**

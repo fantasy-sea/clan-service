@@ -4,6 +4,7 @@ import java.security.MessageDigest
 import org.springframework.stereotype.Component
 
 /**
+ * 用于给设备认证信息做哈希加密
  * 设备标识 fingerprint 的入库哈希。
  *
  * 客户端上报的 fingerprint 本身已经是 OAID / ANDROID_ID 的 SHA-256；服务端再存一次

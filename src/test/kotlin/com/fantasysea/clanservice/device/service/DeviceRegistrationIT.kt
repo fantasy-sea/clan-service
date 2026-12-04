@@ -76,8 +76,8 @@ class DeviceRegistrationIT {
         val oaid = unique("oaid")
         val androidId = unique("android")
 
-        val first = deviceService.register(request(oaid = oaid, androidId = androidId, deviceName = "爸爸的手机"))
-        val second = deviceService.register(
+        val first = deviceService.registerDevice(request(oaid = oaid, androidId = androidId, deviceName = "爸爸的手机"))
+        val second = deviceService.registerDevice(
             request(oaid = oaid, androidId = androidId, deviceName = "新名字", model = "Pixel 9"),
         )
 
@@ -102,8 +102,8 @@ class DeviceRegistrationIT {
         val androidId = unique("android")
         val oaid = unique("oaid")
 
-        val first = deviceService.register(request(androidId = androidId))
-        val second = deviceService.register(request(androidId = androidId, oaid = oaid))
+        val first = deviceService.registerDevice(request(androidId = androidId))
+        val second = deviceService.registerDevice(request(androidId = androidId, oaid = oaid))
 
         assertEquals(first.deviceId, second.deviceId)
         val identifiers = identifierRepository.findAllByDeviceId(first.deviceId)
@@ -118,8 +118,8 @@ class DeviceRegistrationIT {
 
     @Test
     fun `both misses create a new profile`() {
-        val first = deviceService.register(request(oaid = unique("oaid"), androidId = unique("android")))
-        val second = deviceService.register(request(oaid = unique("oaid"), androidId = unique("android")))
+        val first = deviceService.registerDevice(request(oaid = unique("oaid"), androidId = unique("android")))
+        val second = deviceService.registerDevice(request(oaid = unique("oaid"), androidId = unique("android")))
 
         assertNotEquals(first.deviceId, second.deviceId)
         assertTrue(deviceRepository.findById(first.deviceId).isPresent)
@@ -129,7 +129,7 @@ class DeviceRegistrationIT {
     @Test
     fun `registration without any identifier is rejected`() {
         val ex = assertThrows(BusinessException::class.java) {
-            deviceService.register(request())
+            deviceService.registerDevice(request())
         }
         assertEquals(ErrorCode.INVALID_PARAMETER, ex.errorCode)
     }
@@ -137,8 +137,8 @@ class DeviceRegistrationIT {
     @Test
     fun `legacy deviceFingerprint matches ANDROID_ID identifier`() {
         val androidId = unique("android")
-        val first = deviceService.register(request(androidId = androidId))
-        val second = deviceService.register(request(legacy = androidId))
+        val first = deviceService.registerDevice(request(androidId = androidId))
+        val second = deviceService.registerDevice(request(legacy = androidId))
 
         assertEquals(first.deviceId, second.deviceId)
     }
@@ -147,7 +147,7 @@ class DeviceRegistrationIT {
     fun `identifiers are stored as second-level hashes only`() {
         val oaid = unique("oaid")
         val androidId = unique("android")
-        val response = deviceService.register(request(oaid = oaid, androidId = androidId))
+        val response = deviceService.registerDevice(request(oaid = oaid, androidId = androidId))
 
         val identifiers = identifierRepository.findAllByDeviceId(response.deviceId)
         val oaidRow = requireNotNull(identifiers.firstOrNull { it.type == DeviceIdentifierType.OAID })
@@ -164,16 +164,16 @@ class DeviceRegistrationIT {
         val androidId = unique("android")
         val peerOaid = unique("peer-oaid")
 
-        val target = deviceService.register(request(oaid = oaid))
-        val source = deviceService.register(request(androidId = androidId))
-        val peer = deviceService.register(request(oaid = peerOaid))
+        val target = deviceService.registerDevice(request(oaid = oaid))
+        val source = deviceService.registerDevice(request(androidId = androidId))
+        val peer = deviceService.registerDevice(request(oaid = peerOaid))
 
         bindingRepository.saveAndFlush(DeviceBinding.of(target.deviceId, peer.deviceId, Instant.now()))
         bindingRepository.saveAndFlush(DeviceBinding.of(source.deviceId, peer.deviceId, Instant.now()))
         // 两个重复档案彼此绑定：合并后必须被丢弃，不能留下自绑定。
         bindingRepository.saveAndFlush(DeviceBinding.of(target.deviceId, source.deviceId, Instant.now()))
 
-        val merged = deviceService.register(request(oaid = oaid, androidId = androidId))
+        val merged = deviceService.registerDevice(request(oaid = oaid, androidId = androidId))
 
         assertEquals(target.deviceId, merged.deviceId)
         assertTrue(deviceRepository.findById(source.deviceId).isEmpty)
@@ -192,11 +192,11 @@ class DeviceRegistrationIT {
         val androidId = unique("android")
         val sourceOaid = unique("source-oaid")
 
-        val target = deviceService.register(request(oaid = oaid))
-        val source = deviceService.register(request(oaid = sourceOaid, androidId = androidId))
+        val target = deviceService.registerDevice(request(oaid = oaid))
+        val source = deviceService.registerDevice(request(oaid = sourceOaid, androidId = androidId))
 
         val ex = assertThrows(BusinessException::class.java) {
-            deviceService.register(request(oaid = oaid, androidId = androidId))
+            deviceService.registerDevice(request(oaid = oaid, androidId = androidId))
         }
         assertEquals(ErrorCode.DEVICE_IDENTITY_CONFLICT, ex.errorCode)
         assertTrue(deviceRepository.findById(target.deviceId).isPresent)
@@ -213,7 +213,7 @@ class DeviceRegistrationIT {
             val futures = (1..2).map {
                 executor.submit<String> {
                     start.await()
-                    deviceService.register(request(oaid = oaid, androidId = androidId)).deviceId
+                    deviceService.registerDevice(request(oaid = oaid, androidId = androidId)).deviceId
                 }
             }
             start.countDown()

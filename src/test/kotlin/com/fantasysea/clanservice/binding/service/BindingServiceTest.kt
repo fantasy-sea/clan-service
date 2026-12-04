@@ -1,7 +1,7 @@
 package com.fantasysea.clanservice.binding.service
 
 import com.fantasysea.clanservice.binding.entity.DeviceBinding
-import com.fantasysea.clanservice.binding.dto.UpdateBindingRequest
+import com.fantasysea.clanservice.binding.dto.BindingRequest
 import com.fantasysea.clanservice.binding.repository.DeviceBindingRepository
 import com.fantasysea.clanservice.common.exception.BusinessException
 import com.fantasysea.clanservice.common.exception.ErrorCode
@@ -134,7 +134,7 @@ class BindingServiceTest {
         `when`(devices.findById("dev_z")).thenReturn(Optional.of(peer))
         `when`(gateway.isReachable("dev_z")).thenReturn(true)
 
-        val result = service.rename("dev_b", "dev_z", UpdateBindingRequest("  新名字  "))
+        val result = service.rename("dev_b", "dev_z", BindingRequest("  新名字  "))
 
         assertEquals("新名字", peer.deviceName)
         assertEquals("dev_z", result.deviceId)
@@ -147,26 +147,26 @@ class BindingServiceTest {
     @Test
     fun `rename rejects self blank names unbound and missing peers`() {
         val self = assertThrows(BusinessException::class.java) {
-            service.rename("dev_a", "dev_a", UpdateBindingRequest("新名字"))
+            service.rename("dev_a", "dev_a", BindingRequest("新名字"))
         }
         assertEquals(ErrorCode.BINDING_NOT_FOUND, self.errorCode)
 
         val blank = assertThrows(BusinessException::class.java) {
-            service.rename("dev_a", "dev_b", UpdateBindingRequest("   "))
+            service.rename("dev_a", "dev_b", BindingRequest("   "))
         }
         assertEquals(ErrorCode.INVALID_PARAMETER, blank.errorCode)
         verifyNoInteractions(bindings, devices, gateway)
 
         `when`(bindings.findPair("dev_a", "dev_b")).thenReturn(null)
         val unbound = assertThrows(BusinessException::class.java) {
-            service.rename("dev_a", "dev_b", UpdateBindingRequest("新名字"))
+            service.rename("dev_a", "dev_b", BindingRequest("新名字"))
         }
         assertEquals(ErrorCode.BINDING_NOT_FOUND, unbound.errorCode)
 
         `when`(bindings.findPair("dev_a", "dev_b")).thenReturn(DeviceBinding.of("dev_a", "dev_b", BOUND_AT))
         `when`(devices.findById("dev_b")).thenReturn(Optional.empty())
         val missing = assertThrows(BusinessException::class.java) {
-            service.rename("dev_a", "dev_b", UpdateBindingRequest("新名字"))
+            service.rename("dev_a", "dev_b", BindingRequest("新名字"))
         }
         assertEquals(ErrorCode.BINDING_NOT_FOUND, missing.errorCode)
     }

@@ -32,14 +32,17 @@ interface RemoteSessionRepository : JpaRepository<RemoteSession, String> {
     ): List<RemoteSession>
 
     /**
-     * 查询指定状态中且 传入有控制关系设备id组属于远程会话中的控制设备 或 被控设备
+     *
+     * 查询传入的这一对设备所有（无论控制还是被控）指定状态会话
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query(
         "select s from RemoteSession s " +
                 "where s.status in :statuses " +
-                "and (s.controllerDeviceId in (:firstId, :secondId) " +
-                "or s.controlledDeviceId in (:firstId, :secondId))"
+                "and (" +
+                "s.controllerDeviceId in(:firstId,:secondId) " +
+                "or s.controlledDeviceId in (:firstId,:secondId)" +
+                ")"
     )
     fun findActiveForDevicesForUpdate(
         @Param("firstId") firstId: String,

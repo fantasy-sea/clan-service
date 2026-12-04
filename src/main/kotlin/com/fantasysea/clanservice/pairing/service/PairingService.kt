@@ -41,18 +41,28 @@ class PairingService(
     private val deliveryCompensator: DeliveryCompensator,
     private val clock: Clock,
 ) {
+
+    companion object {
+        val CODE_TTL: Duration = Duration.ofSeconds(60)
+        val REQUEST_TTL: Duration = Duration.ofSeconds(60)
+        const val MAX_CODE_ATTEMPTS = 20
+    }
     @Transactional
     fun createCode(deviceId: String): PairingCodeResponse {
         deviceLockService.lock(deviceId)
         val now = clock.instant()
         codeRepository.consumeActiveForDevice(deviceId, now)
+        //进行20次尝试
         repeat(MAX_CODE_ATTEMPTS) {
-            val raw = codeGenerator.generate()
-            val hash = codeHasher.hash(raw)
+            val pairCode = codeGenerator.generate()
+            val hash = codeHasher.hash(pairCode)
+            //仅能处理当前线程中的唯一校验，多并发的场景下不可靠因此还需要insertIgnoringDuplicate中对重复的处理
             if (!codeRepository.existsByCodeHash(hash)) {
+                //当配对码唯一时，生成过期时间
                 val expiresAt = now.plus(CODE_TTL)
                 if (codeRepository.insertIgnoringDuplicate(deviceId, hash, expiresAt, now) == 1) {
-                    return PairingCodeResponse(raw, expiresAt)
+                    //确保了配对码唯一
+                    return PairingCodeResponse(pairCode, expiresAt)
                 }
             }
         }
@@ -60,7 +70,7 @@ class PairingService(
     }
 
     @Transactional(noRollbackFor = [BusinessException::class])
-    fun verify(deviceId: String, rawCode: String): PairingVerifyResponse {
+    fun verifyCode(deviceId: String, rawCode: String): PairingVerifyResponse {
         rateLimiter.check("pairing-verify-device", deviceId, 5, Duration.ofMinutes(1))
         if (!rawCode.matches(Regex("^[0-9]{6}$"))) throw BusinessException(ErrorCode.PAIRING_CODE_INVALID)
         val codeHash = codeHasher.hash(rawCode)
@@ -68,7 +78,8 @@ class PairingService(
         val targetId = initial.deviceId
         if (targetId == deviceId) throw BusinessException(ErrorCode.SELF_PAIRING)
         val (requester, target) = deviceLockService.lockPair(deviceId, targetId)
-        val code = codeRepository.findByCodeHashForUpdate(codeHash) ?: throw BusinessException(ErrorCode.PAIRING_CODE_INVALID)
+        val code =
+            codeRepository.findByCodeHashForUpdate(codeHash) ?: throw BusinessException(ErrorCode.PAIRING_CODE_INVALID)
         val now = clock.instant()
         if (code.consumedAt != null) throw BusinessException(ErrorCode.PAIRING_CODE_USED)
         if (!now.isBefore(code.expiresAt)) throw BusinessException(ErrorCode.PAIRING_CODE_EXPIRED)
@@ -76,14 +87,15 @@ class PairingService(
         if (bindingRepository.existsByDeviceLowIdAndDeviceHighId(low, high)) {
             throw BusinessException(ErrorCode.BINDING_ALREADY_EXISTS)
         }
-        requestRepository.findForPairAndStatusForUpdate(deviceId, targetId, PairingRequestStatus.PENDING).forEach { pending ->
-            if (now.isBefore(pending.expiresAt)) {
-                throw BusinessException(ErrorCode.PAIRING_REQUEST_ALREADY_EXISTS)
+        requestRepository.findForPairAndStatusForUpdate(deviceId, targetId, PairingRequestStatus.PENDING)
+            .forEach { pending ->
+                if (now.isBefore(pending.expiresAt)) {
+                    throw BusinessException(ErrorCode.PAIRING_REQUEST_ALREADY_EXISTS)
+                }
+                pending.status = PairingRequestStatus.EXPIRED
+                pending.handledAt = now
+                afterCommit.execute { sendPairingResult(pending, "EXPIRED") }
             }
-            pending.status = PairingRequestStatus.EXPIRED
-            pending.handledAt = now
-            afterCommit.execute { sendPairingResult(pending, "EXPIRED") }
-        }
         if (!gateway.isReachable(requester.id) || !gateway.isReachable(target.id)) {
             throw BusinessException(ErrorCode.DEVICE_OFFLINE)
         }
@@ -98,9 +110,13 @@ class PairingService(
         )
         requestRepository.save(request)
         afterCommit.execute {
-            val delivered = gateway.send(target.id, message("PAIRING_REQUEST", request.id, payload = mapOf(
-                "requester" to requester.summary(), "expiresAt" to request.expiresAt,
-            )))
+            val delivered = gateway.send(
+                target.id, message(
+                    "PAIRING_REQUEST", request.id, payload = mapOf(
+                        "requester" to requester.summary(), "expiresAt" to request.expiresAt,
+                    )
+                )
+            )
             if (!delivered) {
                 try {
                     deliveryCompensator.expirePairing(request.id, clock.instant())
@@ -173,8 +189,14 @@ class PairingService(
         afterCommit.execute {
             sendPairingResult(request, request.status.name)
             if (accepted) {
-                gateway.send(requester.id, message("PAIRING_SUCCEEDED", request.id, payload = mapOf("device" to target.summary())))
-                gateway.send(target.id, message("PAIRING_SUCCEEDED", request.id, payload = mapOf("device" to requester.summary())))
+                gateway.send(
+                    requester.id,
+                    message("PAIRING_SUCCEEDED", request.id, payload = mapOf("device" to target.summary()))
+                )
+                gateway.send(
+                    target.id,
+                    message("PAIRING_SUCCEEDED", request.id, payload = mapOf("device" to requester.summary()))
+                )
             }
         }
         return PairingRequestResponse.from(request)
@@ -193,9 +215,5 @@ class PairingService(
     private fun normalize(a: String, b: String) = if (a < b) a to b else b to a
     private fun Device.summary() = DeviceSummary(id, deviceName, platform, model, androidVersion)
 
-    companion object {
-        val CODE_TTL: Duration = Duration.ofSeconds(60)
-        val REQUEST_TTL: Duration = Duration.ofSeconds(60)
-        const val MAX_CODE_ATTEMPTS = 20
-    }
+
 }

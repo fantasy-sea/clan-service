@@ -69,7 +69,7 @@ class PairingServiceTest {
         val code = code("dev_requester")
         `when`(codes.findCodeByHash("hash")).thenReturn(code)
 
-        val error = assertThrows(BusinessException::class.java) { service.verify("dev_requester", "000042") }
+        val error = assertThrows(BusinessException::class.java) { service.verifyCode("dev_requester", "000042") }
 
         assertEquals(ErrorCode.SELF_PAIRING, error.errorCode)
         assertNull(code.consumedAt)
@@ -85,7 +85,7 @@ class PairingServiceTest {
         `when`(gateway.isReachable("dev_requester")).thenReturn(true)
         `when`(gateway.isReachable("dev_target")).thenReturn(false)
 
-        val error = assertThrows(BusinessException::class.java) { service.verify("dev_requester", "000042") }
+        val error = assertThrows(BusinessException::class.java) { service.verifyCode("dev_requester", "000042") }
 
         assertEquals(ErrorCode.DEVICE_OFFLINE, error.errorCode)
         assertNull(code.consumedAt)

@@ -35,11 +35,63 @@ class DeviceServiceImpl(
     private val ulidGenerator: UlidGenerator,
     private val deviceLockService: DeviceLockService,
     private val profileMerger: DeviceProfileMerger,
+    /**
+     * Spring提供的编程式事务入口
+     */
     private val transactions: TransactionOperations,
+    /**
+     * 设备标识符入库哈希加密，提供了默认实现
+     */
     private val fingerprintHasher: DeviceFingerprintHasher = DeviceFingerprintHasher(),
     private val deletionCoordinator: DeviceDeletionCoordinator? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : DeviceService {
+
+    private companion object {
+        /**
+         * 注册重试次数
+         */
+        const val REGISTRATION_ATTEMPTS = 2
+    }
+
+    /**
+     * 将前端传入的注册请求规范后的设备注册类
+     */
+    private data class NormalizedRegistration(
+        val deviceName: String,
+        val platform: DevicePlatform,
+        val model: String?,
+        val androidVersion: String?,
+        /**
+        设备指纹认证信息
+         */
+        val fingerprints: Map<DeviceIdentifierType, String>,
+    )
+
+    private sealed interface DeviceMatchStatus {
+        /**
+         * 复用
+         */
+        data class Reuse(val device: Device) : DeviceMatchStatus
+
+        /**
+         * 合并
+         */
+        data class Merge(val target: Device, val source: Device) : DeviceMatchStatus
+
+        /**
+         * 新增
+         */
+        data object Create : DeviceMatchStatus
+
+        /**
+         * 重试
+         */
+        data object Retry : DeviceMatchStatus
+    }
+
+    private class RegistrationRetryException : RuntimeException()
+
 
     /**
      * 注册是“先解析标识、再决定复用/合并/新建”的读改写过程。单实例部署下用一把公平锁
@@ -48,12 +100,15 @@ class DeviceServiceImpl(
      */
     private val registrationLock = ReentrantLock(true)
 
-    override fun register(request: RegisterDeviceRequest): RegisterDeviceResponse {
+    override fun registerDevice(request: RegisterDeviceRequest): RegisterDeviceResponse {
         val command = normalize(request)
         registrationLock.withLock {
             repeat(REGISTRATION_ATTEMPTS) {
                 try {
-                    return transactions.execute { doRegister(command) }
+                    return transactions.execute {
+                        //开启事务并执行doRegister，成功
+                        doRegister(command)
+                    }
                 } catch (_: RegistrationRetryException) {
                     // 匹配到的档案在加锁前被并发删除/合并：重新解析一次。
                 } catch (_: DataIntegrityViolationException) {
@@ -62,6 +117,7 @@ class DeviceServiceImpl(
                     // 提交阶段才暴露的唯一键冲突同样已经回滚，重试一次。
                 }
             }
+            //注册重试次数用完之后抛出 设备注册冲突
             throw BusinessException(ErrorCode.INTERNAL_ERROR, "device registration conflict")
         }
     }
@@ -118,90 +174,111 @@ class DeviceServiceImpl(
 
     private fun doRegister(command: NormalizedRegistration): RegisterDeviceResponse {
         val now = clock.instant()
-        return when (val match = resolve(command)) {
-            is Match.Reuse -> reuse(match.device, command, now)
-            is Match.Merge -> {
+        return when (
+            //根据传入的注册信息决策注册流程怎么走
+            val match = registerResolve(command)
+        ) {
+            is DeviceMatchStatus.Reuse -> registerReuse(match.device, command, now)
+            is DeviceMatchStatus.Merge -> {
                 profileMerger.merge(match.target, match.source, now)
-                reuse(match.target, command, now)
+                registerReuse(match.target, command, now)
             }
 
-            Match.Create -> create(command, now)
-            Match.Retry -> throw RegistrationRetryException()
+            DeviceMatchStatus.Create -> registerCreate(command, now)
+            DeviceMatchStatus.Retry -> throw RegistrationRetryException()
         }
     }
 
     /**
-     * OAID 优先，ANDROID_ID 次之；两个命中不同档案时，只有来源档案“没有自己的 OAID”
-     * 才可安全合并。来源档案已带不同 OAID 时说明可能是两台真实设备，拒绝合并。
+     * 注册流程决策
      */
-    private fun resolve(command: NormalizedRegistration): Match {
+    private fun registerResolve(command: NormalizedRegistration): DeviceMatchStatus {
         val oaidHash = command.fingerprints[DeviceIdentifierType.OAID]
         val androidIdHash = command.fingerprints[DeviceIdentifierType.ANDROID_ID]
+        //从库中查询当前的注册提交的身份标识是否存在对应的设备
         val oaidProfile = oaidHash?.let { findProfile(DeviceIdentifierType.OAID, it) }
         val androidIdProfile = androidIdHash?.let { findProfile(DeviceIdentifierType.ANDROID_ID, it) }
 
+        //listOfNotNull构建一个过滤空值的只读列表，这里的排序是为了统一顺序防止死锁
         val lockIds = listOfNotNull(oaidProfile?.id, androidIdProfile?.id).distinct().sorted()
         val locked = try {
             deviceLockService.lockAll(lockIds)
         } catch (ex: BusinessException) {
-            if (ex.errorCode == ErrorCode.DEVICE_NOT_FOUND) return Match.Retry
+            if (ex.errorCode == ErrorCode.DEVICE_NOT_FOUND) return DeviceMatchStatus.Retry
             throw ex
         }
-        val byId = locked.associateBy { it.id }
-        val oaidDevice = oaidProfile?.let { byId[it.id] }
-        val androidIdDevice = androidIdProfile?.let { byId[it.id] }
-        if ((oaidProfile != null && oaidDevice == null) || (androidIdProfile != null && androidIdDevice == null)) {
-            return Match.Retry
-        }
+        //拿到加锁后的设备
+        val oaidDevice = oaidProfile?.let { device -> locked.find { it.id == device.id } }
+        val androidIdDevice = androidIdProfile?.let { device -> locked.find { it.id == device.id } }
 
-        // 加锁后重新确认两个标识仍然指向解析到的档案；否则说明期间发生了删除/合并。
-        if (!identifierStillMatches(DeviceIdentifierType.OAID, oaidHash, oaidDevice) ||
-            !identifierStillMatches(DeviceIdentifierType.ANDROID_ID, androidIdHash, androidIdDevice)
+        //判断是否有加锁失败的情况
+        if ((oaidProfile != null && oaidDevice == null) || (androidIdProfile != null && androidIdDevice == null)) {
+            return DeviceMatchStatus.Retry
+        }
+        // 进行设备与认证信息的关系校验 ，加锁后重新确认标识仍然指向解析到的档案；否则说明期间发生了删除/合并。
+        if (identifierStillMatches(DeviceIdentifierType.OAID, oaidHash, oaidDevice) ||
+            identifierStillMatches(DeviceIdentifierType.ANDROID_ID, androidIdHash, androidIdDevice)
         ) {
-            return Match.Retry
+            return DeviceMatchStatus.Retry
         }
 
         return when {
             oaidDevice != null && androidIdDevice != null && oaidDevice.id == androidIdDevice.id ->
-                Match.Reuse(oaidDevice)
+                DeviceMatchStatus.Reuse(oaidDevice)
 
+            //注册传入的两个设备标识符都存在也都有设备信息的情况下，获取android标识符设备相关的所有认证信息数据 判断认证信息中是否全为OAID
             oaidDevice != null && androidIdDevice != null -> {
-                val sourceHasOaid = deviceIdentifierRepository.findAllByDeviceId(androidIdDevice.id)
+                val sourceHasOaid = deviceIdentifierRepository
+                    .findAllByDeviceId(androidIdDevice.id)
                     .any { it.type == DeviceIdentifierType.OAID }
+                //如果是则报身份冲突错误
                 if (sourceHasOaid) throw BusinessException(ErrorCode.DEVICE_IDENTITY_CONFLICT)
-                Match.Merge(target = oaidDevice, source = androidIdDevice)
+                //如不全是OAID则进行合并设备标识信息注册
+                DeviceMatchStatus.Merge(target = oaidDevice, source = androidIdDevice)
             }
-
-            oaidDevice != null -> Match.Reuse(oaidDevice)
-            androidIdDevice != null -> Match.Reuse(androidIdDevice)
-            else -> Match.Create
+            //只要传入注册的标识符存在有设备信息则进行复用注册信息
+            oaidDevice != null -> DeviceMatchStatus.Reuse(oaidDevice)
+            androidIdDevice != null -> DeviceMatchStatus.Reuse(androidIdDevice)
+            //其他情况正常创建
+            else -> DeviceMatchStatus.Create
         }
     }
 
+    /**
+    查询传入的认证信息是否在库中有对应的数据
+     */
     private fun findProfile(type: DeviceIdentifierType, hash: String): Device? {
+        //判断传入设备标识是否存在记录，没有直接返回null
         val identifier = deviceIdentifierRepository
-            .findByTypeAndHash(type, hash)
-            ?: return null
+            .findByTypeAndHash(type, hash) ?: return null
+        //orElse 会判断调用方是否为null,如果为null将传入orElse的值作为最终值返回，用于java返回值没有kotlin可空类型的情况
         val device = deviceRepository.findById(identifier.deviceId).orElse(null)
         if (device == null) {
             // H2 测试 schema 没有数据库外键级联时可能留下孤儿标识；生产 MySQL 由外键保证。
             deviceIdentifierRepository.delete(identifier)
+            //更新库里的数据
             deviceIdentifierRepository.flush()
         }
         return device
     }
 
+    /**
+    判断DeviceService中注册设备加锁后 认证信息和设备的关系是否正常 ，不正常的关系重走流程
+     */
     private fun identifierStillMatches(type: DeviceIdentifierType, hash: String?, expected: Device?): Boolean {
-        if (hash == null) return true
+        //没有对应的身份标识直接跳过关系校验
+        if (hash == null) return false
         val identifier = deviceIdentifierRepository.findByTypeAndHash(type, hash)
         return if (expected == null) {
-            identifier == null
+            //如果对应认证信息下没有设备，那这个认证信息也必须不存在，认证信息为空不需要校验，认证信息存在，但没有对应设备的情况需要检验
+            identifier != null
         } else {
-            identifier?.deviceId == expected.id
+            //如果对应认证信息下有这个设备，判断认证信息和设备是否匹配，如果匹配无需校验，反之需要校验
+            identifier?.deviceId != expected.id
         }
     }
 
-    private fun reuse(device: Device, command: NormalizedRegistration, now: Instant): RegisterDeviceResponse {
+    private fun registerReuse(device: Device, command: NormalizedRegistration, now: Instant): RegisterDeviceResponse {
         val rawToken = deviceTokenService.generate()
         // 设备名称可能已被对端改名，必须保留；型号/版本按最新注册更新。
         device.platform = command.platform
@@ -213,7 +290,7 @@ class DeviceServiceImpl(
         return RegisterDeviceResponse(deviceId = device.id, deviceToken = rawToken)
     }
 
-    private fun create(command: NormalizedRegistration, now: Instant): RegisterDeviceResponse {
+    private fun registerCreate(command: NormalizedRegistration, now: Instant): RegisterDeviceResponse {
         val rawToken = deviceTokenService.generate()
         val device = Device(
             id = "dev_" + ulidGenerator.ulid(),
@@ -258,25 +335,27 @@ class DeviceServiceImpl(
         deviceIdentifierRepository.flush()
     }
 
+
+    /**判断传入的设备注册请求信息是否合法，返回规范处理后的注册对象
+     *
+     */
     private fun normalize(request: RegisterDeviceRequest): NormalizedRegistration {
         val platform = parsePlatform(request.platform.trim())
-        val oaid = request.oaidFingerprint?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
-        val androidId = request.androidIdFingerprint?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
-        val legacyAndroidId = request.deviceFingerprint?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
-        if (androidId != null && legacyAndroidId != null && androidId != legacyAndroidId) {
-            throw BusinessException(
-                ErrorCode.INVALID_PARAMETER,
-                "deviceFingerprint must match androidIdFingerprint",
-            )
+        val oaid = request.oaidFingerprint
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
+        val androidId = request.androidIdFingerprint
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
+        if (oaid == null && androidId == null) {
+            throw BusinessException(ErrorCode.INVALID_PARAMETER, "至少需要oaid 或 androidID 其中一项作为设备标识符")
         }
-        val resolvedAndroidId = androidId ?: legacyAndroidId
-        if (oaid == null && resolvedAndroidId == null) {
-            throw BusinessException(ErrorCode.INVALID_PARAMETER, "at least one device identifier is required")
-        }
-
+        //设备认证信息map 这边需要保证map中的顺序因此使用linkMap保证其中是顺序
         val fingerprints = linkedMapOf<DeviceIdentifierType, String>()
         oaid?.let { fingerprints[DeviceIdentifierType.OAID] = fingerprintHasher.hash(it) }
-        resolvedAndroidId?.let {
+        androidId?.let {
             fingerprints[DeviceIdentifierType.ANDROID_ID] = fingerprintHasher.hash(it)
         }
         return NormalizedRegistration(
@@ -293,28 +372,12 @@ class DeviceServiceImpl(
             BusinessException(ErrorCode.DEVICE_NOT_FOUND)
         }
 
+    /**
+     * 校验传入的系统标识符是否合法
+     */
     private fun parsePlatform(value: String): DevicePlatform =
         DevicePlatform.entries.firstOrNull { it.name == value }
-            ?: throw BusinessException(ErrorCode.INVALID_PARAMETER, "Unknown platform: " + value)
+            ?: throw BusinessException(ErrorCode.INVALID_PARAMETER, "Unknown platform: $value")
 
-    private data class NormalizedRegistration(
-        val deviceName: String,
-        val platform: DevicePlatform,
-        val model: String?,
-        val androidVersion: String?,
-        val fingerprints: Map<DeviceIdentifierType, String>,
-    )
 
-    private sealed interface Match {
-        data class Reuse(val device: Device) : Match
-        data class Merge(val target: Device, val source: Device) : Match
-        data object Create : Match
-        data object Retry : Match
-    }
-
-    private class RegistrationRetryException : RuntimeException()
-
-    private companion object {
-        const val REGISTRATION_ATTEMPTS = 2
-    }
 }

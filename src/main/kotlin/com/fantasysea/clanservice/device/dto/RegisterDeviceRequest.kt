@@ -4,6 +4,9 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 
+/**
+ * 设备注册请求对象
+ */
 data class RegisterDeviceRequest(
     @field:NotBlank(message = "deviceName must not be blank")
     @field:Size(max = 128, message = "deviceName must be at most 128 characters")
@@ -39,13 +42,5 @@ data class RegisterDeviceRequest(
     )
     val androidIdFingerprint: String? = null,
 
-    /**
-     * 旧版客户端的兼容字段，语义等同 [androidIdFingerprint]。
-     *
-     * 旧客户端上报的是任意 ≤128 字符的客户端 fingerprint（当前 Android 客户端为
-     * SHA-256(ANDROID_ID)），服务端仍按旧规则 trim + lowercase 后做二次 SHA-256，
-     * 因此不能强制 64 位，否则会破坏已部署客户端。
-     */
-    @field:Size(max = 128, message = "deviceFingerprint must be at most 128 characters")
-    val deviceFingerprint: String? = null,
+
 )

@@ -1,7 +1,7 @@
 package com.fantasysea.clanservice.binding.controller
 
 import com.fantasysea.clanservice.binding.dto.BindingResponse
-import com.fantasysea.clanservice.binding.dto.UpdateBindingRequest
+import com.fantasysea.clanservice.binding.dto.BindingRequest
 import com.fantasysea.clanservice.binding.service.BindingService
 import com.fantasysea.clanservice.common.response.ApiResponse
 import com.fantasysea.clanservice.common.security.AUTHENTICATED_DEVICE_ID_ATTRIBUTE
@@ -42,7 +42,7 @@ class BindingController(private val bindingService: BindingService) {
     fun rename(
         @RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) authenticatedDeviceId: String,
         @PathVariable deviceId: String,
-        @Valid @RequestBody request: UpdateBindingRequest,
+        @Valid @RequestBody request: BindingRequest,
     ): ApiResponse<BindingResponse> =
         ApiResponse.success(bindingService.rename(authenticatedDeviceId, deviceId, request))
 

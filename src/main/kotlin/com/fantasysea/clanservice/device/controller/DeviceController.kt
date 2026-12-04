@@ -18,9 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * Device REST API（后端设计 §13-§15）。
- * Controller 只负责 HTTP / DTO；Token 由 DeviceAuthenticationInterceptor 解析，
- * 这里只从 @RequestAttribute 读取认证结果，绝不自行解析 Token。
+ * 设备相关接口
  */
 @RestController
 @RequestMapping("/api/v1/devices")
@@ -30,7 +28,7 @@ class DeviceController(
 
     @PostMapping("/register")
     fun register(@Valid @RequestBody request: RegisterDeviceRequest): ApiResponse<RegisterDeviceResponse> =
-        ApiResponse.success(deviceService.register(request))
+        ApiResponse.success(deviceService.registerDevice(request))
 
     @GetMapping("/me")
     fun me(@RequestAttribute(AUTHENTICATED_DEVICE_ID_ATTRIBUTE) deviceId: String): ApiResponse<DeviceResponse> =
